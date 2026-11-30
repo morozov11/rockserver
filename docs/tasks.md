@@ -1,5 +1,13 @@
 # Task log
 
+## E7 release and production STT bring-up — 2026-11-30
+
+- Release note: rockserver `89730a0` (CI green) deployed via OPS-001-D, `readiness=passed`, image `sha256:eda8e3ee…`; previous verified image `0aabf43` kept on the host as the rollback pair, the older `d281ed5` pair removed.
+- Service bring-up: `rock-stt:sha-9fab628` built from a clean `rockmodules` checkout at `9fab628`, transferred with a matching archive SHA-256, and run as `rock-stt` (256 MiB, 0.5 CPU, `unless-stopped`) on `rockmodules-egress` + `rockserver_database` (alias `stt`), mirroring `rock-llm`. Its secrets live in the container-only `/opt/rockserver/stt.env` (root 0600): `ROCK_MODULES_TOKEN` (the shared service token) and `YANDEX_SPEECHKIT_API_KEY`/`YANDEX_SPEECHKIT_FOLDER_ID` set to the shared folder key values (the owner decision from the E7-S acceptance — production has no dedicated SpeechKit pair). `release.env` was backed up to `backups/release.env.before-stt-<timestamp>` before gaining `ROCKSERVER_STT_ADDR=stt:8083` and `ROCKSERVER_STT_TOKEN`.
+- Live verification through the public HTTPS endpoint: readiness 200; `/api/v1/languages` en+ru; text search 200 (10 stations); transcript endpoint 200; a real ru voice session (audio synthesized with Yandex TTS, 16 kHz lpcm) returned `ready` → final transcript «Включи спокойный джаз» → 10 ranked stations (top: Радио Джаз 89,1 FM); an en session recognized "Play some rock music" and completed with ranked stations. rockserver logs contain zero transcript texts; the service log carries only method/code/correlation/duration lines; the breaker never opened; memory headroom ~1.0 GiB, disk 53%.
+- Observed (pre-existing, outside E7): the five-second voice-command search boundary intermittently fires on the single-core VPS (full LLM-parse + search takes ~4–6 s under load) — voice sessions and the transcript endpoint can answer `search_timeout` while plain text search (10 s boundary) succeeds; same behavior in E6, owned by E9/E10 latency work.
+- Rollback for voice only: empty `ROCKSERVER_STT_ADDR` in `release.env` (or stop `rock-stt`) and redeploy — voice answers `speech_provider_unavailable`, text paths unaffected.
+
 ## E7 STT gRPC client, voice proxy, three input forms, embedded SpeechKit removal — 2026-11-30
 
 - Goal/scope: roadmap stage E7 (rockserver side; service `stt.v1` accepted earlier as E7-S in `rockmodules` `9fab628`) — route the public voice WebSocket through the STT gRPC service, keep public limits in rockserver, deprecate `recognizer_mode`, implement the three input forms (owner decision 8), connect the STT `Languages` contribution to the language intersection, and remove the embedded Yandex SpeechKit providers.
@@ -32,9 +40,9 @@
   - Deploy: `deploy/compose.yaml` passes `ROCKSERVER_STT_ADDR/TOKEN` and the timeout overrides; `deploy/README.md` documents the STT bring-up order (image from `rockmodules`, egress network, `PROVIDERS_DIR`, `STT_MAX_BUFFERED_BYTES`, keys = the shared folder key values).
   - Code layout: `http/voice.rs` is a facade over `stream.rs`, `search.rs`, `transcript.rs`, `protocol.rs`, `mapping.rs`, and `device.rs` + `device/{execution,intent_mapping,query,favourites}.rs`; ingest lives in `http/control/voice_ingest.rs`.
 - Checks: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` clean: 295 lib unit tests, `voice_stream_api` 21, `voice_stt_proxy_api` 15 (new), `voice_command_api` 6, `openapi_contract` 18, plus the other suites; the async voice suites were repeated five times without flakiness. `deploy/tests/ops-001-d-tests.ps1` and `deploy/verify-compose.ps1` pass. PostgreSQL integration tests stayed ignored (no test database); this change contains no SQL.
-- Status: implemented locally, nothing committed (awaiting owner instruction).
+- Status: released 2026-11-30 as `89730a0` with the production STT bring-up recorded above.
 - Known limitations / notes for later stages: (1) while the STT `Languages` status is `Unknown`, only `en` is published, so voice sessions of accounts without a setting resolve to English until the next successful poll; (2) the byte limit of 2 MiB is unreachable at 16 kHz mono (the 60-second limit fires first) — unchanged from before E7; (3) source labels exist only as structured log fields, metrics by source are E10; (4) `docs/architecture.md` lines describing the LLM path (`LlmProvider`, Yandex implementation) predate E6 and were left untouched; (5) `tests/voice_stream_api.rs` is a 1366-line pre-existing file, split out of scope.
-- Next steps: production enablement (start the `rock-stt` container with egress and the shared folder key, set `ROCKSERVER_STT_ADDR/TOKEN` in `release.env`, release rockserver); client stages E8a/E8b; E9/E10.
+- Next steps: client stages E8a/E8b (language settings in RockMobile/RockCast); E9/E10 (unified ranking, latency and source metrics — the intermittent five-second voice-search timeout on the loaded VPS belongs there).
 
 ## E6 release and production LLM bring-up — 2026-11-16
 

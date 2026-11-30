@@ -287,7 +287,7 @@ metrics `:9093`).
 public voice WebSocket proxies each session to `Recognize`, while the public limits
 (2 MiB / 60 s / 32 KiB per chunk) stay enforced in `rockserver` before anything reaches the service.
 
-Enabling the STT service in production (not performed by the E7 release itself):
+Enabling the STT service in production (performed 2026-11-30 for the E7 release; kept here as the reference procedure):
 
 1. Build the image from `rockmodules`: `docker build -f deploy/Dockerfile.stt -t rock-stt:local .`
    and start it with the `deploy/compose.stt.yaml` fragment on the shared network.
@@ -295,10 +295,13 @@ Enabling the STT service in production (not performed by the E7 release itself):
    SpeechKit (`https://stt.api.cloud.yandex.net`). The compose network must NOT be `internal: true`
    (the fragment uses `rock-net` without `internal`).
 3. Pass the service environment from the protected environment only (never Git):
-   `ROCK_MODULES_TOKEN` (required), `YANDEX_SPEECHKIT_API_KEY` and `YANDEX_SPEECHKIT_FOLDER_ID`,
-   `PROVIDERS_DIR=/app/providers`, and `STT_MAX_BUFFERED_BYTES` (default `33554432` = 32 MiB, the
-   shared pool for per-session audio buffers; a session exceeding it ends with `LIMIT_EXCEEDED` and
-   new sessions are rejected while no space is free).
+   `ROCK_MODULES_TOKEN` (the shared service token), `YANDEX_SPEECHKIT_API_KEY` and
+   `YANDEX_SPEECHKIT_FOLDER_ID`, `PROVIDERS_DIR=/app/providers`, and `STT_MAX_BUFFERED_BYTES`
+   (default `33554432` = 32 MiB, the shared pool for per-session audio buffers; a session exceeding
+   it ends with `LIMIT_EXCEEDED` and new sessions are rejected while no space is free).
+   The production container `rock-stt` reads these from the container-only
+   `/opt/rockserver/stt.env` (root 0600), attached to `rockmodules-egress` plus
+   `rockserver_database` with the alias `stt` — the same shape as `rock-llm`.
 4. **Keys (owner decision from the E7-S acceptance):** production has no dedicated
    `YANDEX_SPEECHKIT_*` pair. Pass `YANDEX_SPEECHKIT_API_KEY` / `YANDEX_SPEECHKIT_FOLDER_ID` with the
    values of the shared folder key (`YANDEX_AI_API_KEY` / `YANDEX_FOLDER_ID`), which authorizes SpeechKit.
