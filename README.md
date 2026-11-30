@@ -8,7 +8,7 @@ RockServer is part of the RockCast internet radio suite:
 
 - **[RockCast](https://github.com/morozov11/rockcast)** — Desktop internet radio player for Windows and Linux with Google Cast (CASTV2), local playback, and spectrum visualizer.
 - **[RockMobile](https://github.com/morozov11/rockmobile)** — Android companion app and radio player with background Media3 playback, offline catalog, and remote playback control.
-- **[RockServer](https://github.com/morozov11/rockserver)** *(this repository)* — Rust 2024 backend for semantic search (E5 ONNX), streaming voice recognition (SpeechKit), and WebSocket device control ([rockplatform.win](https://rockplatform.win)).
+- **[RockServer](https://github.com/morozov11/rockserver)** *(this repository)* — Rust 2024 backend for semantic search, streaming voice recognition proxied to the neural-service STT, and WebSocket device control ([rockplatform.win](https://rockplatform.win)).
 - **[rock-esp32](https://github.com/morozov11/rock-esp32)** — Standalone hardware radio player and display firmware based on ESP32-P4.
 - **[RockCast Station Catalog](https://github.com/morozov11/rockcast-station-catalog)** — Curated baseline station catalog, JSON schema, and offline validation tools.
 
@@ -19,7 +19,7 @@ RockServer is licensed under the [Apache License, Version 2.0](LICENSE).
 ## Current product
 
 - **Radio discovery:** POST /api/v1/search interprets a natural-language request, applies catalog filters, and returns ranked playable stations. The service imports the shared RockCatalog baseline and Radio Browser data; RockCast keeps its local catalog as an offline fallback.
-- **Voice:** POST /api/v1/voice/command searches from recognized text. GET /api/v1/voice/stream accepts bounded PCM16 mono chunks and supports the configured Yandex SpeechKit buffered and streaming modes.
+- **Voice:** POST /api/v1/voice/command searches from already-recognized text. GET /api/v1/voice/stream accepts bounded PCM16 mono chunks and proxies each session to the neural STT gRPC service (`stt.v1`); the service selects the recognition mode per communication language. Without a configured STT address voice answers `speech_provider_unavailable` while text search keeps working. Already-structured voice commands are accepted only on the authenticated device-control channel.
 - **Accounts and administration:** browser passkeys, paired native devices, an administrator console, station catalog and icon operations, and a user cabinet are implemented.
 - **Device control:** native-session authentication, a bounded WebSocket transport, presence, manifests and current state, an owner-scoped directory, and typed command routing are implemented. RockMobile-to-RockCast playback control is deployed. The owner-scoped directory projects confirmed station ID, playback status, volume, and optional current `track_title` published by RockCast; RockMobile resolves station names through the exact catalog lookup. Two station switches and changing track titles were verified on a connected phone and desktop.
 - **Yandex Smart Home:** signed-in users can link an account and view current sensor properties in the browser cabinet. This is separate from the planned Home Assistant device-control adapter.
@@ -90,4 +90,4 @@ The API contract describes voice, browser, administrator, account, and device-co
 - export_mobile_catalog builds the documented RockMobile SQLite catalog artifact from PostgreSQL.
 - account_cleanup is a preview-first staging operator tool. Follow [administrator operations](docs/admin-operations-runbook.md); never use cleanup against production.
 
-See [RockMobile catalog export](docs/rockmobile-extended-catalog.md) and [deployment operations](deploy/README.md) for detailed procedures. Live SpeechKit and PostgreSQL integration tests are explicitly gated; they are not part of the ordinary deterministic test run.
+See [RockMobile catalog export](docs/rockmobile-extended-catalog.md) and [deployment operations](deploy/README.md) for detailed procedures. PostgreSQL integration tests are explicitly gated; they are not part of the ordinary deterministic test run. Voice runs against an in-process fake of the STT service contract and never calls a real recognizer.

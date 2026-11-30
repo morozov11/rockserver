@@ -20,15 +20,13 @@ use crate::{
         PostgresHaBridgeStore, PostgresPersonalDataStore,
     },
     personal_data::PersonalDataStore,
+    providers::stt::SttService,
     providers::yandex_home::YandexHomeClient,
     search::{
         InMemoryStationRepository, SearchService, StationRepository, UnavailableStationRepository,
     },
     station_icons::IconImportCoordinator,
-    voice::{
-        CommandInterpreter, DeterministicCommandInterpreter, SpeechRecognizers,
-        StreamingSpeechRecognizer, UnavailableSpeechRecognizer,
-    },
+    voice::{CommandInterpreter, DeterministicCommandInterpreter},
 };
 
 use super::{
@@ -44,7 +42,7 @@ use super::{
 /// and allows fine-grained customization of search, auth, control, and storage services.
 pub struct RouterBuilder {
     search_service: Option<SearchService>,
-    speech_recognizers: Option<SpeechRecognizers>,
+    stt_service: Option<Arc<dyn SttService>>,
     voice_command_interpreter: Option<Arc<dyn CommandInterpreter>>,
     voice_command_timeout: Duration,
     api_bearer_token: String,
@@ -71,7 +69,7 @@ impl Default for RouterBuilder {
     fn default() -> Self {
         Self {
             search_service: None,
-            speech_recognizers: None,
+            stt_service: None,
             voice_command_interpreter: None,
             voice_command_timeout: DEFAULT_VOICE_COMMAND_TIMEOUT,
             api_bearer_token: TEST_API_BEARER_TOKEN.to_owned(),
@@ -114,18 +112,12 @@ impl RouterBuilder {
         self
     }
 
-    /// Sets a single streaming speech recognizer for all voice sessions.
-    pub fn with_speech_recognizer(
-        mut self,
-        speech_recognizer: Arc<dyn StreamingSpeechRecognizer>,
-    ) -> Self {
-        self.speech_recognizers = Some(SpeechRecognizers::same(speech_recognizer));
-        self
-    }
-
-    /// Sets session-selectable speech recognizers.
-    pub fn with_speech_recognizers(mut self, speech_recognizers: SpeechRecognizers) -> Self {
-        self.speech_recognizers = Some(speech_recognizers);
+    /// Sets the neural STT service used by all voice WebSocket sessions.
+    ///
+    /// `None` (the default) leaves audio recognition disabled: the public voice
+    /// endpoints answer with a clear error while transcript and text search work.
+    pub fn with_stt_service(mut self, stt_service: Option<Arc<dyn SttService>>) -> Self {
+        self.stt_service = stt_service;
         self
     }
 
@@ -271,7 +263,10 @@ impl RouterBuilder {
     }
 
     /// Resolves all configured and default dependencies into [`AppState`].
-    pub(super) fn build_state(self) -> AppState {
+    ///
+    /// Also used by in-crate tests that need a state with explicit control-plane
+    /// wiring (for example pre-registered voice devices with granted scopes).
+    pub(crate) fn build_state(self) -> AppState {
         let search_service = self.search_service.unwrap_or_else(|| {
             match InMemoryStationRepository::with_builtin_catalog() {
                 Ok(repository) => SearchService::new(Arc::new(repository)),
@@ -283,9 +278,6 @@ impl RouterBuilder {
         let control_commands = self
             .control_commands
             .unwrap_or_else(|| station_resolving_command_router(&search_service));
-        let speech_recognizers = self
-            .speech_recognizers
-            .unwrap_or_else(|| SpeechRecognizers::same(Arc::new(UnavailableSpeechRecognizer)));
         let voice_command_interpreter = self
             .voice_command_interpreter
             .unwrap_or_else(|| Arc::new(DeterministicCommandInterpreter));
@@ -301,7 +293,7 @@ impl RouterBuilder {
 
         AppState {
             search_service,
-            speech_recognizers,
+            stt_service: self.stt_service,
             voice_command_interpreter,
             voice_command_timeout: self.voice_command_timeout,
             api_bearer_token: self.api_bearer_token,

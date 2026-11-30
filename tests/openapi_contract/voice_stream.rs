@@ -69,6 +69,27 @@ fn voice_stream_contract_matches_runtime_and_implemented_device_flow() {
             "limit": 10
         }),
     );
+    // E7: `recognizer_mode` is deprecated, accepted for compatibility, and ignored —
+    // the recognition mode is selected by the STT service per communication language.
+    assert_component_valid(
+        &document,
+        "VoiceStreamStart",
+        &json!({
+            "type": "start",
+            "sample_rate_hz": 16000,
+            "recognizer_mode": "streaming_v3"
+        }),
+    );
+    let recognizer_mode = document["components"]["schemas"]["VoiceStreamStart"]["properties"]
+        .get("recognizer_mode")
+        .expect("the deprecated recognizer_mode field must stay declared for compatibility");
+    assert_eq!(
+        recognizer_mode
+            .get("deprecated")
+            .and_then(JsonValue::as_bool),
+        Some(true),
+        "recognizer_mode must be marked deprecated"
+    );
     for sample_rate in [8000, 24_000, 44_100] {
         assert_component_invalid(
             &document,

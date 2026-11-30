@@ -10,6 +10,7 @@ use std::{env, path::PathBuf};
 const PROTO_FILES: &[&str] = &[
     "embed/v1/embed.proto",
     "llm/v1/llm.proto",
+    "stt/v1/stt.proto",
     "google/rpc/error_details.proto",
 ];
 

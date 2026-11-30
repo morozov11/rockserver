@@ -48,12 +48,8 @@ pub mod search;
 pub mod station_icons;
 /// Structured tracing setup.
 pub mod telemetry;
-/// Provider-neutral voice-command and streaming speech boundaries.
+/// Provider-neutral voice-command models and speech transcript DTOs.
 pub mod voice;
-/// Backward-compatible facade for the pre-package speech API.
-pub mod speech {
-    pub use crate::voice::speech::*;
-}
 /// Backward-compatible facade for the pre-package voice-command API.
 pub mod voice_command {
     pub use crate::voice::command::*;

@@ -1,5 +1,41 @@
 # Task log
 
+## E7 STT gRPC client, voice proxy, three input forms, embedded SpeechKit removal — 2026-11-30
+
+- Goal/scope: roadmap stage E7 (rockserver side; service `stt.v1` accepted earlier as E7-S in `rockmodules` `9fab628`) — route the public voice WebSocket through the STT gRPC service, keep public limits in rockserver, deprecate `recognizer_mode`, implement the three input forms (owner decision 8), connect the STT `Languages` contribution to the language intersection, and remove the embedded Yandex SpeechKit providers.
+- Result:
+  - Contract: `proto/stt/v1/stt.proto` vendored byte-for-byte from `rock-llm-service` commit `9fab628` (SHA-256 `db86c32b…766ae` in `proto/README.md`); compiled by `build.rs` into `src/grpc.rs`.
+  - Client `src/providers/stt/`: `config.rs` (`ROCKSERVER_STT_ADDR`, `ROCKSERVER_STT_TOKEN`, `ROCKSERVER_STT_SESSION_TIMEOUT_MS` default 70000, `ROCKSERVER_STT_INFO_TIMEOUT_MS` default 5000; no address → voice disabled, address without token → startup error), `error.rs`, `traits.rs` (`SttService`), `client.rs` (`SttClient`: bearer, `x-correlation-id`, `grpc-timeout` on the whole stream, circuit breaker), `proxy.rs` (`SttVoiceSession`), `language_source.rs`.
+  - Proxy (`SttVoiceSession`): `Start` first, then the service's `Ready`; audio through a request queue of 8 chunks, service events through an event queue of 16; `Commit{deadline_unix_ms = now + 10 s}` followed by half-close of the request side; cancel, client disconnect, or any handler exit releases the stream without a final. Public limits (32 KiB chunk, 2 MiB / 60 s, idle 10 s, wall 75 s, 15 s operation timeout) are checked before a chunk is queued; the idle deadline advances only on client frames.
+  - Circuit breaker (5 failures → 30 s, same rule as the LLM client): opened only by transport failures and deadlines (establishment status, raw mid-stream status, typed `DEADLINE_EXCEEDED`); refusals of a healthy service (`LANGUAGE_UNSUPPORTED`, `PROVIDER_UNAVAILABLE`, `LIMIT_EXCEEDED`, `INVALID_INPUT`) never open it. Establishing a stream closes a half-open probe without resetting mid-stream failure counts (`CircuitBreaker::record`, `Permit::finish_established`).
+  - Session language: E5 chain — account setting (device sessions with an account store), then the start frame's locale, then `en`, restricted to published languages.
+  - Error mapping — service outcome → public voice event (no new public codes; `src/http/voice/mapping.rs`):
+
+    | Service / transport outcome | At session start (before `Ready`) | Mid-session |
+    |---|---|---|
+    | `LANGUAGE_UNSUPPORTED` | `speech_provider_unavailable` | `speech_provider_unavailable` |
+    | `PROVIDER_UNAVAILABLE` | `speech_provider_unavailable` | `speech_provider_unavailable` |
+    | `LIMIT_EXCEEDED` | `speech_provider_unavailable` | `speech_provider_unavailable` |
+    | `DEADLINE_EXCEEDED` | `speech_timeout` | `speech_timeout` |
+    | `INVALID_INPUT` | `speech_provider_unavailable` | `speech_provider_error` |
+    | transport loss / stream ended without a final / open breaker | `speech_provider_unavailable` | `speech_provider_error` |
+    | rockserver operation timeout (15 s) | `speech_timeout` | `speech_timeout` |
+    | empty final (silence) | — | `speech_not_recognized` |
+    | STT address not configured | `speech_provider_unavailable` | — |
+    | client `cancel` / disconnect | — | `cancelled` / no terminal frame |
+
+  - Interim transcripts: the public protocol already has `transcript{is_final:false}`; they are forwarded. With the buffered provider (current ru/en) there are none — only the final after commit. A streaming provider's final that arrives before commit is forwarded once; the terminal `result` still waits for the client's commit.
+  - `recognizer_mode`: marked `deprecated` in OpenAPI; still validated against the frozen vocabulary (anything else stays `validation_failed`), otherwise ignored. Behavior change for `streaming_v3` clients: the client no longer selects the mode and gets no interim transcripts for ru/en (the provider is buffered) — the final after commit, as `buffered_v1` worked before.
+  - Three input forms: audio — the proxy; ready text — `POST /api/v1/voice/command`, logged with `transcript_source=client_claimed` (text never logged); ready command — only `voice.command` on the authenticated device-control channel (`voice_endpoint` role + `voice.main` surface, `VoiceCommand::validate` as untrusted data, logged with `source=client_claimed`; control intents additionally go through the normal command-router authorization — `controller` role and granted scope), at most 4 in flight per connection (`too_many_in_flight`), executed off the socket loop. Replies: `voice.command_result` / `voice.command_error` echoing the request `message_id`. The public voice WebSocket rejects structured payloads with `protocol_error`.
+  - Language intersection: `SttLanguageSource` polls the service's `Languages` and replaced the placeholder in `main.rs`; `Unknown` publishes only `en`.
+  - Embedded SpeechKit removed: `src/providers/yandex_speechkit.rs`, `yandex_speechkit_v3.rs`, `yandex_speechkit_streaming.rs`, the recognizer traits in `src/voice/speech.rs`, bins `generate_speechkit_fixture` and `diagnose_speechkit_pcm`, `tests/yandex_speechkit_live.rs`, fixtures `tests/fixtures/speechkit/`. `YANDEX_SPEECHKIT_*` removed from the deploy allowlists and their tests; the unused `YANDEX_AI_API_KEY`/`YANDEX_FOLDER_ID` passthrough into the `rockserver` container removed from `deploy/compose.yaml` (rockserver reads neither since E6/E7). `grep -ri yandex_speechkit src/ tests/` is empty.
+  - Deploy: `deploy/compose.yaml` passes `ROCKSERVER_STT_ADDR/TOKEN` and the timeout overrides; `deploy/README.md` documents the STT bring-up order (image from `rockmodules`, egress network, `PROVIDERS_DIR`, `STT_MAX_BUFFERED_BYTES`, keys = the shared folder key values).
+  - Code layout: `http/voice.rs` is a facade over `stream.rs`, `search.rs`, `transcript.rs`, `protocol.rs`, `mapping.rs`, and `device.rs` + `device/{execution,intent_mapping,query,favourites}.rs`; ingest lives in `http/control/voice_ingest.rs`.
+- Checks: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` clean: 295 lib unit tests, `voice_stream_api` 21, `voice_stt_proxy_api` 15 (new), `voice_command_api` 6, `openapi_contract` 18, plus the other suites; the async voice suites were repeated five times without flakiness. `deploy/tests/ops-001-d-tests.ps1` and `deploy/verify-compose.ps1` pass. PostgreSQL integration tests stayed ignored (no test database); this change contains no SQL.
+- Status: implemented locally, nothing committed (awaiting owner instruction).
+- Known limitations / notes for later stages: (1) while the STT `Languages` status is `Unknown`, only `en` is published, so voice sessions of accounts without a setting resolve to English until the next successful poll; (2) the byte limit of 2 MiB is unreachable at 16 kHz mono (the 60-second limit fires first) — unchanged from before E7; (3) source labels exist only as structured log fields, metrics by source are E10; (4) `docs/architecture.md` lines describing the LLM path (`LlmProvider`, Yandex implementation) predate E6 and were left untouched; (5) `tests/voice_stream_api.rs` is a 1366-line pre-existing file, split out of scope.
+- Next steps: production enablement (start the `rock-stt` container with egress and the shared folder key, set `ROCKSERVER_STT_ADDR/TOKEN` in `release.env`, release rockserver); client stages E8a/E8b; E9/E10.
+
 ## E6 release and production LLM bring-up — 2026-11-16
 
 - Release note: rockserver `0aabf43` (CI green) deployed via OPS-001-D, `readiness=passed`. rockmodules `6758e18` fixes a leftover runtime ban of the owner-accepted `latest` alias (the first service container crashed; schema allowed what the router rejected — covered by new route-from-real-files regression tests). Bring-up details: `rock-llm` (256 MiB) on `rockserver_database` alias `llm` plus a dedicated egress network (internal-only placement blocked Yandex calls — providers_unavailable degraded search to the deterministic parser exactly per the fallback contract, no breaker opening); `release.env` carries `ROCKSERVER_LLM_ADDR/TOKEN` (shared service token).

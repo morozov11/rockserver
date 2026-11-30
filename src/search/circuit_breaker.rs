@@ -93,6 +93,34 @@ impl CircuitBreaker {
             finished: false,
         })
     }
+
+    /// Records an outcome without holding an admission permit.
+    ///
+    /// Used by streaming calls whose lifetime extends past the establishing call:
+    /// the establishment resolves a half-open probe through
+    /// [`Permit::finish_established`], and the stream's terminal outcome (a
+    /// transport failure or a clean end) is recorded here. Only a closed breaker
+    /// is affected: transient failures advance the count, a clean end resets it,
+    /// and an open or probing breaker is left alone (recovery stays probe-driven).
+    pub fn record(&self, transient_failure: bool, now: Instant) {
+        let policy = self.policy;
+        let mut state = self.state.lock().unwrap();
+        if let State::Closed { failures } = *state {
+            *state = if transient_failure {
+                if failures + 1 >= policy.failure_threshold {
+                    State::Open {
+                        retry_at: now + policy.cooldown,
+                    }
+                } else {
+                    State::Closed {
+                        failures: failures + 1,
+                    }
+                }
+            } else {
+                State::Closed { failures: 0 }
+            };
+        }
+    }
 }
 
 impl Permit<'_> {
@@ -119,6 +147,20 @@ impl Permit<'_> {
             } else {
                 *failures = 0;
             }
+        }
+        self.finished = true;
+    }
+
+    /// Records a successful call that only proves the dependency is reachable.
+    ///
+    /// For streaming calls the establishment says nothing about the stream's own
+    /// outcome, so a closed breaker keeps the failures counted by other streams
+    /// through [`CircuitBreaker::record`]; a half-open probe still closes the
+    /// breaker, because dropping an unfinished probe would reopen it.
+    pub fn finish_established(mut self) {
+        let mut state = self.breaker.state.lock().unwrap();
+        if self.probe {
+            *state = State::Closed { failures: 0 };
         }
         self.finished = true;
     }
@@ -188,5 +230,61 @@ mod tests {
         drop(breaker.admit(start + COOLDOWN).unwrap());
         assert!(breaker.admit(Instant::now()).is_none());
         assert!(breaker.admit(Instant::now() + COOLDOWN).is_some());
+    }
+
+    #[test]
+    fn stream_failures_accumulate_across_successful_establishments() {
+        let breaker = CircuitBreaker::new();
+        let start = Instant::now();
+        for _ in 0..FAILURE_THRESHOLD {
+            breaker.admit(start).unwrap().finish_established();
+            breaker.record(true, start);
+        }
+        assert!(
+            breaker.admit(start).is_none(),
+            "mid-stream transport failures must open the breaker"
+        );
+    }
+
+    #[test]
+    fn established_probe_closes_the_breaker_without_reopening() {
+        let breaker = CircuitBreaker::new();
+        let start = Instant::now();
+        for _ in 0..FAILURE_THRESHOLD {
+            breaker.admit(start).unwrap().finish(true, start);
+        }
+        breaker
+            .admit(start + COOLDOWN)
+            .unwrap()
+            .finish_established();
+        assert!(breaker.admit(start + COOLDOWN).is_some());
+    }
+
+    #[test]
+    fn clean_stream_end_resets_counted_stream_failures() {
+        let breaker = CircuitBreaker::new();
+        let start = Instant::now();
+        for _ in 0..FAILURE_THRESHOLD - 1 {
+            breaker.admit(start).unwrap().finish_established();
+            breaker.record(true, start);
+        }
+        breaker.record(false, start);
+        breaker.record(true, start);
+        assert!(breaker.admit(start).is_some());
+    }
+
+    #[test]
+    fn recording_leaves_an_open_breaker_untouched() {
+        let breaker = CircuitBreaker::new();
+        let start = Instant::now();
+        for _ in 0..FAILURE_THRESHOLD {
+            breaker.admit(start).unwrap().finish(true, start);
+        }
+        breaker.record(false, start + COOLDOWN);
+        assert!(
+            breaker.admit(start + COOLDOWN).is_some(),
+            "a recorded success must not bypass the probe; the admit is the probe"
+        );
+        assert!(breaker.admit(start + COOLDOWN).is_none());
     }
 }

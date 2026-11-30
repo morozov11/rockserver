@@ -1,0 +1,22 @@
+// Сервис распознавания речи — контракт rockserver ↔ сервис (rock-llm-service).
+// Канонический текст: docs/contract.md, раздел 4. Реализуется в E7-S.
+syntax = "proto3";
+
+package stt.v1;
+
+service Recognizer {
+  rpc Recognize(stream ClientEvent) returns (stream ServerEvent);
+  rpc Languages(LanguagesRequest) returns (LanguagesResponse);
+}
+message ClientEvent { oneof event { Start start = 1; bytes audio = 2; Commit commit = 3; Cancel cancel = 4; } }
+message Start { string language = 1; uint32 sample_rate_hz = 2; }      // PCM S16LE mono
+message Commit { int64 deadline_unix_ms = 1; }
+message Cancel {}
+message ServerEvent { oneof event { Ready ready = 1; Transcript transcript = 2; Error error = 3; } }
+message Ready {}
+message Transcript { string text = 1; bool is_final = 2; Source source = 3; }
+message Source { string provider = 1; string model = 2; bool fallback_used = 3; }
+message Error { ErrorCode code = 1; string message = 2; }
+enum ErrorCode { ERROR_CODE_UNSPECIFIED = 0; INVALID_INPUT = 1; LANGUAGE_UNSUPPORTED = 2; PROVIDER_UNAVAILABLE = 3; LIMIT_EXCEEDED = 4; DEADLINE_EXCEEDED = 5; }
+message LanguagesRequest {}
+message LanguagesResponse { repeated string languages = 1; }

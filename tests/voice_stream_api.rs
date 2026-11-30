@@ -21,6 +21,9 @@ use rockserver::{
     device_control_command::CommandRouter,
     device_control_presence::{ConnectionRegistration, ConnectionRegistry, OutboundFrame},
     device_control_state::StateHub,
+    grpc::stt::v1::{
+        Error as ErrorEvent, ErrorCode, Ready, ServerEvent, Transcript, client_event, server_event,
+    },
     http::{
         DEFAULT_VOICE_COMMAND_TIMEOUT, router_with_device_voice_personal_services,
         router_with_device_voice_services, router_with_services,
@@ -29,13 +32,10 @@ use rockserver::{
         CollectionChanges, FavouriteUpsert, InMemoryPersonalDataStore, PersonalDataStore,
         SyncRequest,
     },
+    providers::stt::{ClientStream, ServerStream, SttClientError, SttService},
     search::{
         RankedStation, RepositoryError, SearchConstraints, SearchQuery, SearchService, Station,
         StationHealth, StationRepository,
-    },
-    speech::{
-        SpeechProviderError, SpeechStreamConfig, SpeechStreamSession, StreamingSpeechRecognizer,
-        TranscriptUpdate,
     },
     voice::{CommandInterpretationError, CommandInterpreter, Intent, RadioQuery, VoiceCommand},
 };
@@ -46,6 +46,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::mpsc,
 };
+use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tracing::instrument::WithSubscriber;
 use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
@@ -305,7 +306,7 @@ async fn invalid_device_session_is_401_while_anonymous_search_remains_unchanged(
 
     let app = router_with_services(
         SearchService::new(Arc::new(FakeRepository::new(stations(1)))),
-        Arc::new(FakeRecognizer::new(Some("rock"))),
+        Some(Arc::new(FakeStt::new(Some("rock")))),
         DEFAULT_VOICE_COMMAND_TIMEOUT,
     );
     let (address, server) = server(app).await;
@@ -331,6 +332,32 @@ async fn invalid_device_session_is_401_while_anonymous_search_remains_unchanged(
 async fn unsupported_intent_is_a_deterministic_error() {
     let unsupported = Harness::new("show sensors", stations(1), DEFAULT_VOICE_COMMAND_TIMEOUT);
     assert_eq!(unsupported.run_error().await, "unsupported_intent");
+}
+
+/// Input form 3 (already-structured commands) is accepted only on the
+/// authenticated device-control channel; the public voice WebSocket keeps
+/// rejecting structured payloads with the frozen protocol error.
+#[tokio::test]
+async fn public_voice_stream_rejects_structured_commands() {
+    let harness = Harness::new("rock", stations(1), DEFAULT_VOICE_COMMAND_TIMEOUT);
+    let (mut stream, server) = harness.connect(Some("native-token")).await;
+    assert!(
+        read_http_headers(&mut stream)
+            .await
+            .starts_with("HTTP/1.1 101 Switching Protocols")
+    );
+    start(&mut stream, true, 16_000).await;
+    assert_eq!(read_json_frame(&mut stream).await["type"], "ready");
+    write_client_frame(
+        &mut stream,
+        0x1,
+        br#"{"intent":"stop","query":null,"volume_delta":null,"volume_level":null}"#,
+    )
+    .await;
+    let error = read_json_frame(&mut stream).await;
+    assert_eq!(error["type"], "error");
+    assert_eq!(error["code"], "protocol_error");
+    server.abort();
 }
 
 #[tokio::test]
@@ -375,16 +402,16 @@ async fn device_start_with_surface_keeps_runtime_limit_validation() {
 
 #[tokio::test]
 async fn silence_and_recognition_failure_have_frozen_error_codes() {
-    let silent = Harness::with_recognizer(
-        FakeRecognizer::new(None),
+    let silent = Harness::with_stt(
+        FakeStt::new(None),
         "play rock",
         stations(1),
         DEFAULT_VOICE_COMMAND_TIMEOUT,
     );
     assert_eq!(silent.run_error().await, "speech_not_recognized");
 
-    let failed = Harness::with_recognizer(
-        FakeRecognizer::failing(),
+    let failed = Harness::with_stt(
+        FakeStt::failing(),
         "play rock",
         stations(1),
         DEFAULT_VOICE_COMMAND_TIMEOUT,
@@ -446,8 +473,8 @@ struct Harness {
 }
 impl Harness {
     fn new(transcript: &str, stations: Vec<RankedStation>, timeout: Duration) -> Self {
-        Self::with_recognizer(
-            FakeRecognizer::new(Some(transcript)),
+        Self::with_stt(
+            FakeStt::new(Some(transcript)),
             transcript,
             stations,
             timeout,
@@ -461,7 +488,7 @@ impl Harness {
         search_delay: Duration,
     ) -> Self {
         Self::build(
-            FakeRecognizer::new(Some(transcript)),
+            FakeStt::new(Some(transcript)),
             transcript,
             stations,
             timeout,
@@ -472,7 +499,7 @@ impl Harness {
 
     fn new_unregistered(transcript: &str, stations: Vec<RankedStation>, timeout: Duration) -> Self {
         Self::build(
-            FakeRecognizer::new(Some(transcript)),
+            FakeStt::new(Some(transcript)),
             transcript,
             stations,
             timeout,
@@ -481,20 +508,13 @@ impl Harness {
         )
     }
 
-    fn with_recognizer(
-        recognizer: FakeRecognizer,
+    fn with_stt(
+        stt: FakeStt,
         transcript: &str,
         stations: Vec<RankedStation>,
         timeout: Duration,
     ) -> Self {
-        Self::build(
-            recognizer,
-            transcript,
-            stations,
-            timeout,
-            Duration::ZERO,
-            true,
-        )
+        Self::build(stt, transcript, stations, timeout, Duration::ZERO, true)
     }
 
     fn with_manifest(
@@ -504,7 +524,7 @@ impl Harness {
         manifest: DeviceManifest,
     ) -> Self {
         Self::build_with_manifest(
-            FakeRecognizer::new(Some(transcript)),
+            FakeStt::new(Some(transcript)),
             transcript,
             stations,
             timeout,
@@ -524,7 +544,7 @@ impl Harness {
         let owner_id = Uuid::new_v4();
         let device_id = Uuid::new_v4();
         let connection_id = Uuid::new_v4();
-        let recognizer = FakeRecognizer::new(Some(transcript));
+        let recognizer = FakeStt::new(Some(transcript));
         let resolver = Arc::new(FakeResolver::new("native-token", owner_id, device_id));
         let search = SearchService::new(Arc::new(FakeRepository::new(stations(1))));
         let router = CommandRouter::default().with_station_catalog(Arc::new(search.clone()));
@@ -591,7 +611,7 @@ impl Harness {
     }
 
     fn build(
-        recognizer: FakeRecognizer,
+        stt: FakeStt,
         transcript: &str,
         stations: Vec<RankedStation>,
         timeout: Duration,
@@ -599,7 +619,7 @@ impl Harness {
         register_device: bool,
     ) -> Self {
         Self::build_with_manifest(
-            recognizer,
+            stt,
             transcript,
             stations,
             timeout,
@@ -611,7 +631,7 @@ impl Harness {
 
     #[allow(clippy::too_many_arguments)]
     fn build_with_manifest(
-        recognizer: FakeRecognizer,
+        stt: FakeStt,
         transcript: &str,
         stations: Vec<RankedStation>,
         timeout: Duration,
@@ -651,7 +671,7 @@ impl Harness {
         let store_trait: Arc<dyn DeviceControlStore> = store.clone();
         let app = router_with_device_voice_services(
             search,
-            Arc::new(recognizer.clone()),
+            Arc::new(stt.clone()),
             Arc::new(FakeInterpreter::new(transcript)),
             timeout,
             resolver,
@@ -666,7 +686,7 @@ impl Harness {
             router,
             store,
             target_messages: Mutex::new(target_messages),
-            session_drops: Arc::clone(&recognizer.drops),
+            session_drops: Arc::clone(&stt.drops),
         }
     }
 
@@ -802,14 +822,20 @@ impl Harness {
     }
 }
 
+/// Deterministic `stt.v1` fake used by the voice WebSocket tests.
+///
+/// Mirrors the buffered service behaviour: `Ready` after `Start`, the single
+/// final transcript (possibly empty, for silence) after `Commit`, a typed
+/// `Error(INVALID_INPUT)` event for the failing variant, and no final after
+/// `Cancel`. `drops` counts released recognition streams.
 #[derive(Clone)]
-struct FakeRecognizer {
+struct FakeStt {
     transcript: Option<String>,
     fail: bool,
     drops: Arc<AtomicUsize>,
 }
 
-impl FakeRecognizer {
+impl FakeStt {
     fn new(transcript: Option<&str>) -> Self {
         Self {
             transcript: transcript.map(str::to_owned),
@@ -827,56 +853,55 @@ impl FakeRecognizer {
     }
 }
 
-#[async_trait]
-impl StreamingSpeechRecognizer for FakeRecognizer {
-    async fn start(
-        &self,
-        config: SpeechStreamConfig,
-    ) -> Result<Box<dyn SpeechStreamSession>, SpeechProviderError> {
-        assert_eq!(config.sample_rate_hz, 16_000);
-        Ok(Box::new(FakeSession {
-            transcript: self.transcript.clone(),
-            fail: self.fail,
-            drops: Arc::clone(&self.drops),
-        }))
-    }
-}
+/// Increments the release counter when the owned request stream is dropped.
+struct DropGuard(Arc<AtomicUsize>);
 
-struct FakeSession {
-    transcript: Option<String>,
-    fail: bool,
-    drops: Arc<AtomicUsize>,
-}
-
-impl Drop for FakeSession {
+impl Drop for DropGuard {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
 
 #[async_trait]
-impl SpeechStreamSession for FakeSession {
-    async fn push_audio(
-        &mut self,
-        _audio: &[u8],
-    ) -> Result<Vec<TranscriptUpdate>, SpeechProviderError> {
-        Ok(Vec::new())
+impl SttService for FakeStt {
+    async fn recognize(&self, requests: ClientStream) -> Result<ServerStream, SttClientError> {
+        let (tx, rx) = mpsc::channel::<Result<ServerEvent, tonic::Status>>(8);
+        let this = self.clone();
+        tokio::spawn(async move {
+            let _release = DropGuard(Arc::clone(&this.drops));
+            let mut requests = requests;
+            let event = |event| Ok(ServerEvent { event: Some(event) });
+            let _ = tx.send(event(server_event::Event::Ready(Ready {}))).await;
+            while let Some(client_event) = requests.next().await {
+                match client_event.event {
+                    Some(client_event::Event::Commit(_)) => break,
+                    Some(client_event::Event::Cancel(_)) => return,
+                    _ => {}
+                }
+            }
+            if this.fail {
+                let _ = tx
+                    .send(event(server_event::Event::Error(ErrorEvent {
+                        code: ErrorCode::InvalidInput as i32,
+                        message: "fake failure".to_owned(),
+                    })))
+                    .await;
+                return;
+            }
+            let text = this.transcript.clone().unwrap_or_default();
+            let _ = tx
+                .send(event(server_event::Event::Transcript(Transcript {
+                    text,
+                    is_final: true,
+                    source: None,
+                })))
+                .await;
+        });
+        Ok(ServerStream::new(ReceiverStream::new(rx)))
     }
 
-    async fn finish(&mut self) -> Result<Vec<TranscriptUpdate>, SpeechProviderError> {
-        if self.fail {
-            return Err(SpeechProviderError::safe("safe failure"));
-        }
-        Ok(self
-            .transcript
-            .clone()
-            .map(|transcript| {
-                vec![TranscriptUpdate {
-                    transcript,
-                    is_final: true,
-                }]
-            })
-            .unwrap_or_default())
+    async fn languages(&self) -> Result<Vec<String>, SttClientError> {
+        Ok(vec!["en".to_owned(), "ru".to_owned()])
     }
 }
 

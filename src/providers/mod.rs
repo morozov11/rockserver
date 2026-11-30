@@ -6,9 +6,7 @@ pub mod embedder;
 pub mod llm;
 /// Radio Browser HTTP client and deterministic DTO normalization.
 pub mod radio_browser;
+/// gRPC client of the neural STT service (`stt.v1`).
+pub mod stt;
 /// Read-only Yandex Smart Home OAuth and sensor adapter.
 pub mod yandex_home;
-/// Local-configuration Yandex SpeechKit adapter for voice streaming.
-pub mod yandex_speechkit;
-pub mod yandex_speechkit_streaming;
-mod yandex_speechkit_v3;

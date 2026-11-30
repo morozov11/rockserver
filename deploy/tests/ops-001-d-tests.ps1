@@ -26,7 +26,7 @@ try {
 
     @('YANDEX_AI_API_KEY=secret', 'UNRELATED_SECRET=nope', 'YANDEX_FOLDER_ID=folder', 'YANDEX_SPEECHKIT_API_KEY=speech', 'YANDEX_HOME_CLIENTID=home-client', 'YANDEX_HOME_SECRET=home-secret') | Set-Content "$temp/.env"
     $env = Get-Ops001DAllowedYandexEnvironment "$temp/.env"
-    if ($env.Keys.Count -ne 5 -or $env.Contains('UNRELATED_SECRET') -or -not $env.Contains('YANDEX_HOME_CLIENTID') -or -not $env.Contains('YANDEX_HOME_SECRET')) { throw 'allowed-env filter failed' }
+    if ($env.Keys.Count -ne 4 -or $env.Contains('UNRELATED_SECRET') -or $env.Contains('YANDEX_SPEECHKIT_API_KEY') -or -not $env.Contains('YANDEX_HOME_CLIENTID') -or -not $env.Contains('YANDEX_HOME_SECRET')) { throw 'allowed-env filter failed' }
     $safe = Format-Ops001DSafeSummary -Environment $env -Commit 'safe' -ImageId 'safe' -Readiness 'passed'
     if ($safe -match 'secret|folder|speech|home-client|nope') { throw 'safe summary exposed a secret value' }
 
@@ -34,7 +34,7 @@ try {
     $ownerPath = Join-Path $temp 'owner.env'
     Write-Ops001DOwnerEnvironmentFile -Path $ownerPath -Domain 'api.example.test' -Catalog $catalog -Yandex $env
     $ownerLines = [IO.File]::ReadAllLines($ownerPath)
-    if ($ownerLines.Count -ne 9 -or $ownerLines[0] -ne 'ROCKSERVER_DOMAIN=api.example.test' -or $ownerLines[1] -ne 'OPS001D_CATALOG_VERSION=v1-test' -or $ownerLines[2] -ne 'OPS001D_CATALOG_COUNT=41' -or $ownerLines[3] -ne ('OPS001D_CATALOG_SHA256=' + ('a' * 64)) -or $ownerLines -notcontains 'YANDEX_HOME_CLIENTID=home-client' -or $ownerLines -notcontains 'YANDEX_HOME_SECRET=home-secret') { throw 'owner.env entries were not serialized as distinct correct lines' }
+    if ($ownerLines.Count -ne 8 -or $ownerLines[0] -ne 'ROCKSERVER_DOMAIN=api.example.test' -or $ownerLines[1] -ne 'OPS001D_CATALOG_VERSION=v1-test' -or $ownerLines[2] -ne 'OPS001D_CATALOG_COUNT=41' -or $ownerLines[3] -ne ('OPS001D_CATALOG_SHA256=' + ('a' * 64)) -or $ownerLines -notcontains 'YANDEX_HOME_CLIENTID=home-client' -or $ownerLines -notcontains 'YANDEX_HOME_SECRET=home-secret') { throw 'owner.env entries were not serialized as distinct correct lines' }
     if (($ownerLines -join "`n") -match 'UNRELATED_SECRET|nope|ONNX|ORT_') { throw 'owner.env included a non-allowlisted or ONNX value' }
     $ownerBytes = [IO.File]::ReadAllBytes($ownerPath)
     if ($ownerBytes -contains [byte]13) { throw 'owner.env must use Linux LF line endings for remote shell parsing' }

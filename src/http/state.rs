@@ -13,19 +13,12 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    admin::AdminStore,
-    auth::NativeSessionResolver,
-    device_control::DeviceControlStore,
-    device_control_command::CommandRouter,
-    device_control_presence::ConnectionRegistry,
-    device_control_state::StateHub,
-    ha_bridge::BridgeStore,
-    persistence::PostgresAccountStore,
-    personal_data::PersonalDataStore,
-    providers::yandex_home::YandexHomeClient,
-    search::SearchService,
-    station_icons::IconImportCoordinator,
-    voice::{CommandInterpreter, SpeechRecognizers},
+    admin::AdminStore, auth::NativeSessionResolver, device_control::DeviceControlStore,
+    device_control_command::CommandRouter, device_control_presence::ConnectionRegistry,
+    device_control_state::StateHub, ha_bridge::BridgeStore, persistence::PostgresAccountStore,
+    personal_data::PersonalDataStore, providers::stt::SttService,
+    providers::yandex_home::YandexHomeClient, search::SearchService,
+    station_icons::IconImportCoordinator, voice::CommandInterpreter,
 };
 
 use super::{
@@ -64,7 +57,9 @@ pub(crate) struct PublicLimit {
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) search_service: SearchService,
-    pub(crate) speech_recognizers: SpeechRecognizers,
+    /// Neural STT service (`stt.v1`); `None` disables audio recognition with a clear
+    /// public error while transcript and text search keep working.
+    pub(crate) stt_service: Option<Arc<dyn SttService>>,
     pub(crate) voice_command_interpreter: Arc<dyn CommandInterpreter>,
     pub(crate) voice_command_timeout: Duration,
     pub(crate) api_bearer_token: String,

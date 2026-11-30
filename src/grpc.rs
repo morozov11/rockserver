@@ -21,6 +21,14 @@ pub mod llm {
     }
 }
 
+/// Speech recognition service contract (`stt.v1`): `Recognize`, `Languages`.
+pub mod stt {
+    /// Version 1 of the STT service contract.
+    pub mod v1 {
+        include!(concat!(env!("OUT_DIR"), "/stt.v1.rs"));
+    }
+}
+
 /// Reduced `google.rpc` rich-error schema used to decode `ErrorInfo` reasons.
 pub mod rpc {
     /// `google.rpc` messages (`Status`, `ErrorInfo`).

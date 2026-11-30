@@ -34,6 +34,16 @@ use super::{
 mod protocol;
 #[path = "control/state.rs"]
 mod state;
+#[path = "control/voice_ingest.rs"]
+mod voice_ingest;
+
+/// Serializes the socket-level control tests.
+///
+/// The control shutdown signal is process-wide: one test signalling it closes
+/// every live control connection, so transport tests must not overlap.
+#[cfg(test)]
+static TRANSPORT_TEST_GATE: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
 #[cfg(test)]
 #[path = "control/tests.rs"]
 mod tests;
@@ -250,6 +260,10 @@ async fn run(mut socket: WebSocket, principal: DeviceControlPrincipal, runtime: 
         return;
     }
     let directory_enabled = granted_scopes.contains(&DeviceControlScope::DirectoryRead);
+    // Completions of client-claimed voice commands (input form 3) arrive from
+    // tasks running off the select loop, so slow command polling never blocks
+    // heartbeats or outbound frames.
+    let (ingest_tx, mut ingest_rx) = voice_ingest::completion_channel();
     let mut directory_events = state_hub.subscribe(principal.user_id);
     if directory_enabled {
         let cursor = state_hub.cursor(principal.user_id);
@@ -315,6 +329,14 @@ async fn run(mut socket: WebSocket, principal: DeviceControlPrincipal, runtime: 
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = protocol_close(&mut socket, "directory_resync_required", 1008).await; break; }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
+            completion = ingest_rx.recv() => match completion {
+                Some(completion) => {
+                    if voice_ingest::frame(&mut socket, completion).await.is_err() {
+                        break;
+                    }
+                }
+                None => break,
             },
             message = socket.recv() => match message {
                 Some(Ok(Message::Text(text))) => match parse_any(&text) {
@@ -406,6 +428,16 @@ async fn run(mut socket: WebSocket, principal: DeviceControlPrincipal, runtime: 
                             Ok(result) => if let Err(error) = commands.result(&registry, store.as_ref(), principal.user_id, principal.device_id, connection_id, result).await { let _ = send_command_error(&mut socket, error.code).await; },
                             Err(_) => { let _ = send_command_error(&mut socket, "invalid_payload").await; }
                         },
+                        // Input form 3 (owner decision 8): a device may submit an
+                        // already-structured voice command over its authenticated
+                        // control channel; the public voice WebSocket never accepts
+                        // structured commands.
+                        "voice.command" => voice_ingest::handle(
+                            &mut socket,
+                            envelope.message_id,
+                            envelope.payload,
+                            voice_ingest::context(&directory_state, principal, &manifest, &ingest_tx),
+                        ).await,
                         _ => { let _ = protocol_close(&mut socket, "invalid_message", 1007).await; break; }
                     },
                     Err(ProtocolParseError::TooLarge) => { let _ = protocol_close(&mut socket, "frame_too_large", 1009).await; break; }

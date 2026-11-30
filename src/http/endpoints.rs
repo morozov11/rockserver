@@ -7,10 +7,11 @@ use axum::Router;
 use crate::{
     device_control_command::CommandRouter,
     persistence::{PostgresAccountStore, PostgresAdminStore},
+    providers::stt::SttService,
     providers::yandex_home::YandexHomeClient,
     search::{SearchService, StationRepository},
     station_icons::{FilesystemIconStorage, IconImportCoordinator, IconStorage},
-    voice::{CommandInterpreter, DeterministicCommandInterpreter, SpeechRecognizers},
+    voice::{CommandInterpreter, DeterministicCommandInterpreter},
 };
 
 #[path = "account.rs"]
@@ -150,15 +151,15 @@ pub fn router_with_search_service_and_voice_timeout(
         .build()
 }
 
-/// Creates the router with explicit search and streaming speech-recognition services.
+/// Creates the router with explicit search and STT services.
 pub fn router_with_services(
     search_service: SearchService,
-    speech_recognizer: Arc<dyn crate::voice::StreamingSpeechRecognizer>,
+    stt_service: Option<Arc<dyn SttService>>,
     voice_command_timeout: Duration,
 ) -> Router {
     RouterBuilder::default()
         .with_search_service(search_service)
-        .with_speech_recognizer(speech_recognizer)
+        .with_stt_service(stt_service)
         .with_voice_command_timeout(voice_command_timeout)
         .build()
 }
@@ -166,28 +167,28 @@ pub fn router_with_services(
 /// Creates the router with explicit services and the Bearer credential required by application APIs.
 pub fn router_with_services_and_bearer_token(
     search_service: SearchService,
-    speech_recognizer: Arc<dyn crate::voice::StreamingSpeechRecognizer>,
+    stt_service: Option<Arc<dyn SttService>>,
     voice_command_timeout: Duration,
     api_bearer_token: impl Into<String>,
 ) -> Router {
     RouterBuilder::default()
         .with_search_service(search_service)
-        .with_speech_recognizer(speech_recognizer)
+        .with_stt_service(stt_service)
         .with_voice_command_timeout(voice_command_timeout)
         .with_api_bearer_token(api_bearer_token)
         .build()
 }
 
-/// Creates the router with recognizers selectable by each voice WebSocket session.
-pub fn router_with_speech_recognizers_and_bearer_token(
+/// Creates the router with an STT service and the Bearer credential required by application APIs.
+pub fn router_with_stt_service_and_bearer_token(
     search_service: SearchService,
-    speech_recognizers: SpeechRecognizers,
+    stt_service: Arc<dyn SttService>,
     voice_command_timeout: Duration,
     api_bearer_token: impl Into<String>,
 ) -> Router {
     RouterBuilder::default()
         .with_search_service(search_service)
-        .with_speech_recognizers(speech_recognizers)
+        .with_stt_service(Some(stt_service))
         .with_voice_command_timeout(voice_command_timeout)
         .with_api_bearer_token(api_bearer_token)
         .build()
@@ -229,16 +230,16 @@ pub fn router_with_personal_data_and_native_session_resolver(
 }
 
 /// Creates a router with the PostgreSQL account store required by passkey and pairing endpoints.
-pub fn router_with_speech_recognizers_bearer_and_account_store(
+pub fn router_with_stt_service_bearer_and_account_store(
     search_service: SearchService,
-    speech_recognizers: SpeechRecognizers,
+    stt_service: Arc<dyn SttService>,
     voice_command_timeout: Duration,
     api_bearer_token: impl Into<String>,
     account_store: PostgresAccountStore,
 ) -> Router {
-    router_with_speech_recognizers_bearer_account_store_and_proxy(
+    router_with_stt_service_bearer_account_store_and_proxy(
         search_service,
-        speech_recognizers,
+        stt_service,
         voice_command_timeout,
         api_bearer_token,
         account_store,
@@ -247,9 +248,9 @@ pub fn router_with_speech_recognizers_bearer_and_account_store(
 }
 
 /// Creates the production router with account state and an authenticated Caddy proxy token.
-pub fn router_with_speech_recognizers_bearer_account_store_and_proxy(
+pub fn router_with_stt_service_bearer_account_store_and_proxy(
     search_service: SearchService,
-    speech_recognizers: SpeechRecognizers,
+    stt_service: Arc<dyn SttService>,
     voice_command_timeout: Duration,
     api_bearer_token: impl Into<String>,
     account_store: PostgresAccountStore,
@@ -257,7 +258,7 @@ pub fn router_with_speech_recognizers_bearer_account_store_and_proxy(
 ) -> Router {
     RouterBuilder::default()
         .with_search_service(search_service)
-        .with_speech_recognizers(speech_recognizers)
+        .with_stt_service(Some(stt_service))
         .with_voice_command_timeout(voice_command_timeout)
         .with_api_bearer_token(api_bearer_token)
         .with_postgres_account_stores(account_store)
@@ -266,21 +267,18 @@ pub fn router_with_speech_recognizers_bearer_account_store_and_proxy(
 }
 
 /// Creates the production router with the separate durable administrator-authentication store.
-pub fn router_with_speech_recognizers_bearer_account_admin_store_and_proxy(
+pub fn router_with_stt_service_bearer_account_admin_store_and_proxy(
     search_service: SearchService,
-    speech_recognizers: SpeechRecognizers,
+    stt_service: Arc<dyn SttService>,
     voice_command_timeout: Duration,
     api_bearer_token: impl Into<String>,
     account_store: PostgresAccountStore,
     admin_store: PostgresAdminStore,
     trusted_proxy_token: impl Into<String>,
 ) -> Router {
-    router_with_speech_recognizers_bearer_account_admin_store_proxy_and_voice_interpreter(
+    router_with_stt_service_bearer_account_admin_store_proxy_and_voice_interpreter(
         search_service,
-        (
-            speech_recognizers,
-            Arc::new(DeterministicCommandInterpreter),
-        ),
+        (Some(stt_service), Arc::new(DeterministicCommandInterpreter)),
         voice_command_timeout,
         api_bearer_token,
         account_store,
@@ -292,9 +290,9 @@ pub fn router_with_speech_recognizers_bearer_account_admin_store_and_proxy(
 
 /// Creates the production router with an explicit typed voice-command interpreter.
 #[allow(clippy::too_many_arguments)]
-pub fn router_with_speech_recognizers_bearer_account_admin_store_proxy_and_voice_interpreter(
+pub fn router_with_stt_service_bearer_account_admin_store_proxy_and_voice_interpreter(
     search_service: SearchService,
-    voice_services: (SpeechRecognizers, Arc<dyn CommandInterpreter>),
+    voice_services: (Option<Arc<dyn SttService>>, Arc<dyn CommandInterpreter>),
     voice_command_timeout: Duration,
     api_bearer_token: impl Into<String>,
     account_store: PostgresAccountStore,
@@ -302,10 +300,10 @@ pub fn router_with_speech_recognizers_bearer_account_admin_store_proxy_and_voice
     trusted_proxy_token: impl Into<String>,
     yandex_home: Option<YandexHomeClient>,
 ) -> Router {
-    let (speech_recognizers, voice_command_interpreter) = voice_services;
+    let (stt_service, voice_command_interpreter) = voice_services;
     RouterBuilder::default()
         .with_search_service(search_service)
-        .with_speech_recognizers(speech_recognizers)
+        .with_stt_service(stt_service)
         .with_voice_command_interpreter(voice_command_interpreter)
         .with_voice_command_timeout(voice_command_timeout)
         .with_api_bearer_token(api_bearer_token)
@@ -320,7 +318,7 @@ pub fn router_with_speech_recognizers_bearer_account_admin_store_proxy_and_voice
 #[allow(clippy::too_many_arguments)]
 pub fn router_with_all_services(
     search_service: SearchService,
-    voice_services: (SpeechRecognizers, Arc<dyn CommandInterpreter>),
+    voice_services: (Option<Arc<dyn SttService>>, Arc<dyn CommandInterpreter>),
     voice_command_timeout: Duration,
     api_bearer_token: impl Into<String>,
     account_store: PostgresAccountStore,
@@ -329,10 +327,10 @@ pub fn router_with_all_services(
     yandex_home: Option<YandexHomeClient>,
     language_intersection: Arc<crate::languages::LanguageIntersectionService>,
 ) -> Router {
-    let (speech_recognizers, voice_command_interpreter) = voice_services;
+    let (stt_service, voice_command_interpreter) = voice_services;
     RouterBuilder::default()
         .with_search_service(search_service)
-        .with_speech_recognizers(speech_recognizers)
+        .with_stt_service(stt_service)
         .with_voice_command_interpreter(voice_command_interpreter)
         .with_voice_command_timeout(voice_command_timeout)
         .with_api_bearer_token(api_bearer_token)
@@ -347,7 +345,7 @@ pub fn router_with_all_services(
 /// Creates a deterministic device-voice harness over explicit control-plane dependencies.
 pub fn router_with_device_voice_services(
     search_service: SearchService,
-    speech_recognizer: Arc<dyn crate::voice::StreamingSpeechRecognizer>,
+    stt_service: Arc<dyn SttService>,
     voice_command_interpreter: Arc<dyn CommandInterpreter>,
     voice_command_timeout: Duration,
     session_resolver: Arc<dyn crate::auth::NativeSessionResolver>,
@@ -359,7 +357,7 @@ pub fn router_with_device_voice_services(
 ) -> Router {
     router_with_device_voice_personal_services(
         search_service,
-        speech_recognizer,
+        stt_service,
         voice_command_interpreter,
         voice_command_timeout,
         session_resolver,
@@ -374,7 +372,7 @@ pub fn router_with_device_voice_services(
 #[allow(clippy::too_many_arguments)]
 pub fn router_with_device_voice_personal_services(
     search_service: SearchService,
-    speech_recognizer: Arc<dyn crate::voice::StreamingSpeechRecognizer>,
+    stt_service: Arc<dyn SttService>,
     voice_command_interpreter: Arc<dyn CommandInterpreter>,
     voice_command_timeout: Duration,
     session_resolver: Arc<dyn crate::auth::NativeSessionResolver>,
@@ -389,7 +387,7 @@ pub fn router_with_device_voice_personal_services(
     let (control_registry, control_commands, control_store) = control;
     let builder = RouterBuilder::default()
         .with_search_service(search_service)
-        .with_speech_recognizer(speech_recognizer)
+        .with_stt_service(Some(stt_service))
         .with_voice_command_interpreter(voice_command_interpreter)
         .with_voice_command_timeout(voice_command_timeout)
         .with_control_session_resolver(session_resolver)

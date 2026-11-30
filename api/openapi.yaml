@@ -1004,6 +1004,15 @@ paths:
         10 seconds of `protocol.welcome`. One active connection is allowed per device; a new valid
         connection replaces the old one with close code 4001.
 
+        A registered device that declared the `voice_endpoint` role and the `voice.main` surface
+        may additionally submit already-structured voice commands as `voice.command` messages
+        (the third voice input form). The payload is validated as untrusted data with the shared
+        structured-command invariants; client attribution cannot be proven, so the recorded
+        recognition source is labelled `client_claimed`. Control intents route through the normal
+        command router back to the source device and terminate in `voice.command_result`;
+        station searches terminate in `voice.command_result` with the ranked list. The public
+        voice WebSocket never accepts structured commands.
+
         Protocol major 1 is selected only when offered. Unsupported major closes with 1002 after
         `unsupported_protocol_version`; malformed JSON/schema closes with 1007 after
         `invalid_message`; a frame over 65,536 bytes or payload over 61,440 bytes closes with 1009
@@ -1059,6 +1068,7 @@ paths:
           - $ref: "#/components/schemas/DeviceCommandMessage"
           - $ref: "#/components/schemas/CommandAcceptedMessage"
           - $ref: "#/components/schemas/CommandResultMessage"
+          - $ref: "#/components/schemas/VoiceCommandMessage"
           - $ref: "#/components/schemas/UnknownControlMessage"
       x-websocket-server-messages:
         oneOf:
@@ -1077,6 +1087,8 @@ paths:
           - $ref: "#/components/schemas/CommandReceivedMessage"
           - $ref: "#/components/schemas/CommandAcceptedMessage"
           - $ref: "#/components/schemas/CommandResultMessage"
+          - $ref: "#/components/schemas/VoiceCommandResultMessage"
+          - $ref: "#/components/schemas/VoiceCommandErrorMessage"
           - $ref: "#/components/schemas/ProtocolErrorMessage"
           - $ref: "#/components/schemas/UnknownControlMessage"
   /api/v1/devices:
@@ -1639,9 +1651,13 @@ paths:
         voice limits. When supplied, a Bearer must be either the legacy deployment token or a
         current paired native-session token. After the HTTP upgrade the client sends one JSON
         `VoiceStreamStart` text frame, then binary PCM signed 16-bit little-endian mono chunks,
-        and finally one JSON `VoiceStreamCommit` text frame. `recognizer_mode` selects either the
-        compatible buffered v1 provider (default) or v3 upstream streaming. RockServer emits `ready`, zero or
-        more `transcript`, and one terminal `result` or `error` event. The only accepted audio
+        and finally one JSON `VoiceStreamCommit` text frame. Audio recognition is proxied to the
+        neural STT service: the recognition mode is selected by the service per communication
+        language, and the deprecated `recognizer_mode` start field is accepted but ignored.
+        RockServer emits `ready`, zero or
+        more `transcript` (interim updates only appear when the service's active provider
+        streams partials; buffered providers deliver the single final after commit), and one
+        terminal `result` or `error` event. The only accepted audio
         format is `pcm_s16le` mono at exactly 16,000 Hz. Each binary message is limited to
         32,768 bytes, the session to 2 MiB or 60 seconds of audio, whichever is reached first,
         and the whole session to a 10-second idle timeout, a 75-second wall timeout, and a
@@ -1659,7 +1675,9 @@ paths:
         filters feed ranking directly; legacy clients keep transcript-based search. The client
         may send one `VoiceStreamCancel` text frame before commit to
         cancel a session deterministically. Anonymous and legacy sessions retain the established
-        station-search result shape without the intent marker. Anonymous upgrade requests share
+        station-search result shape without the intent marker. Structured, already-parsed voice
+        commands are never accepted on this public endpoint; the device-control channel owns
+        that input form. Anonymous upgrade requests share
         a process-wide token bucket with capacity 2 and refill rate 6 tokens per minute (one
         every 10 seconds). Each upgrade request consumes one token.
       parameters:
@@ -3416,6 +3434,128 @@ components:
           properties:
             type: { const: command.result }
             payload: { $ref: "#/components/schemas/CommandResultPayload" }
+    VoiceCommandMessage:
+      allOf:
+        - $ref: "#/components/schemas/ControlMessageEnvelope"
+        - type: object
+          properties:
+            type: { const: voice.command }
+            payload: { $ref: "#/components/schemas/VoiceCommandPayload" }
+      description: >-
+        Client-claimed structured voice command (third voice input form, E7). Accepted only
+        from a registered device with the `voice_endpoint` role and the `voice.main` surface;
+        validated as untrusted data with the shared structured-command invariants. Control intents
+        additionally follow the normal command-router authorization (the `controller` role and the
+        matching granted scope) and are reported through `voice.command_error` when refused. At
+        most four commands run at once per connection; a further command is answered with
+        `too_many_in_flight`. The public voice WebSocket never accepts this payload.
+    VoiceCommandResultMessage:
+      allOf:
+        - $ref: "#/components/schemas/ControlMessageEnvelope"
+        - type: object
+          properties:
+            type: { const: voice.command_result }
+            payload: { $ref: "#/components/schemas/VoiceCommandResultPayload" }
+    VoiceCommandErrorMessage:
+      allOf:
+        - $ref: "#/components/schemas/ControlMessageEnvelope"
+        - type: object
+          properties:
+            type: { const: voice.command_error }
+            payload: { $ref: "#/components/schemas/VoiceCommandErrorPayload" }
+    VoiceCommandPayload:
+      type: object
+      additionalProperties: false
+      required: [intent]
+      properties:
+        intent:
+          type: string
+          enum: [play_radio, stop, resume, next_station, previous_station, volume_change, set_volume, add_favorite, unknown]
+          description: >-
+            Requested action. `unknown` and payloads violating the structured-command
+            invariants are rejected with `invalid_payload` or `unsupported_intent`.
+        query:
+          $ref: "#/components/schemas/VoiceRadioQuery"
+        volume_delta:
+          type: integer
+          minimum: -100
+          maximum: 100
+          description: Non-zero percentage-point change, present only with `volume_change`.
+        volume_level:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Absolute level, present only with `set_volume`.
+    VoiceRadioQuery:
+      type: object
+      additionalProperties: false
+      description: Radio-search constraints of a client-claimed `play_radio` command.
+      properties:
+        genres:
+          type: array
+          default: []
+          maxItems: 32
+          items: { type: string, minLength: 1, maxLength: 64 }
+        moods:
+          type: array
+          default: []
+          maxItems: 32
+          items: { type: string, minLength: 1, maxLength: 64 }
+        similar_to: { type: string, minLength: 1, maxLength: 64 }
+        language:
+          type: string
+          minLength: 2
+          maxLength: 3
+          pattern: "^[a-z]{2,3}$"
+        country_code:
+          type: string
+          minLength: 2
+          maxLength: 2
+          pattern: "^[A-Z]{2}$"
+    VoiceCommandResultPayload:
+      type: object
+      additionalProperties: false
+      required: [message_id, intent, status]
+      properties:
+        message_id:
+          type: string
+          format: uuid
+          description: Echo of the ingested `voice.command` envelope message id for correlation.
+        intent:
+          type: string
+          enum: [play_radio, stop, resume, next_station, previous_station, volume_change, set_volume, add_favorite]
+          description: The intent that was executed.
+        status:
+          type: string
+          enum: [succeeded, failed]
+          description: Terminal lifecycle status for control intents; `succeeded` for search results.
+        normalized_query:
+          $ref: "#/components/schemas/NormalizedQuery"
+        selected_station:
+          $ref: "#/components/schemas/StationResult"
+        stations:
+          type: array
+          description: Ranked station list, present only for `play_radio`.
+          items:
+            $ref: "#/components/schemas/StationResult"
+    VoiceCommandErrorPayload:
+      type: object
+      additionalProperties: false
+      required: [message_id, code, message]
+      properties:
+        message_id:
+          type: string
+          format: uuid
+          description: Echo of the ingested `voice.command` envelope message id for correlation.
+        code:
+          type: string
+          description: >-
+            Frozen public voice error code (snake_case) describing the rejection or the failed
+            execution, for example `invalid_payload`, `unsupported_intent`, `capability_not_supported`,
+            `forbidden`, `target_offline`, `too_many_in_flight`, or `station_not_found`.
+        message:
+          type: string
+          description: Safe rejection reason without credentials or payload contents.
     ProtocolErrorMessage:
       allOf:
         - $ref: "#/components/schemas/ControlMessageEnvelope"
@@ -3451,6 +3591,9 @@ components:
                   - command.received
                   - command.accepted
                   - command.result
+                  - voice.command
+                  - voice.command_result
+                  - voice.command_error
           description: Unknown namespaced message type that a v1 receiver ignores only when safe.
     CreatedPairingRequest:
       type: object
@@ -3626,7 +3769,14 @@ components:
           type: string
           enum: [buffered_v1, streaming_v3]
           default: buffered_v1
-          description: Buffered v1 recognizes after commit; streaming v3 forwards chunks while recording.
+          deprecated: true
+          description: >-
+            Deprecated since the E7 STT-service migration: the recognition mode is selected
+            by the service based on the communication language. The value is accepted for
+            backward compatibility and ignored; clients that previously requested
+            `streaming_v3` no longer influence recognition and must not rely on interim
+            transcripts, which appear only when the service's active provider streams
+            partials.
         limit:
           type: integer
           minimum: 1

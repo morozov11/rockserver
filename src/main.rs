@@ -3,19 +3,15 @@ use std::{env, error::Error, sync::Arc};
 use rockserver::{
     config::Config,
     http::TRUSTED_PROXY_TOKEN_ENV,
-    languages::{
-        LanguageIntersectionService, ServiceLanguageSource, UnconnectedServiceLanguageSource,
-        bundled_registry_arc,
-    },
+    languages::{LanguageIntersectionService, ServiceLanguageSource, bundled_registry_arc},
     persistence::{
         DATABASE_URL_ENV, PostgresAccountStore, PostgresAdminStore, PostgresGenreTaxonomySource,
         repository_from_env,
     },
     providers::embedder::{EmbedderClient, EmbedderConfig, EmbedderGateway, EmbedderLifecycle},
     providers::llm::{LlmClient, LlmConfig, LlmLanguageSource, LlmService},
+    providers::stt::{SttClient, SttConfig, SttLanguageSource, SttService},
     providers::yandex_home::YandexHomeClient,
-    providers::yandex_speechkit::YandexSpeechKitRecognizer,
-    providers::yandex_speechkit_streaming::YandexSpeechKitStreamingRecognizer,
     search::{DeterministicQueryParser, LlmQueryParser, QueryParser, SearchService},
     serve, shutdown_signal, telemetry,
     voice::{CommandInterpreter, DeterministicCommandInterpreter, LlmCommandInterpreter},
@@ -88,12 +84,28 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             PostgresGenreTaxonomySource::from_pool(taxonomy_pool),
         ));
     }
+    // The STT service configures audio recognition; without an address the
+    // process stays healthy, public voice endpoints answer with a clear error,
+    // and the transcript endpoint plus text search keep working.
+    let stt_config = SttConfig::from_env()?;
+    let (stt_service, stt_language_source) = match stt_config {
+        Some(config) => {
+            let client = Arc::new(SttClient::lazy(config)?);
+            let source = Arc::new(SttLanguageSource::new(Some(
+                Arc::clone(&client) as Arc<dyn SttService>
+            ))) as Arc<dyn ServiceLanguageSource>;
+            (Some(client as Arc<dyn SttService>), source)
+        }
+        None => (
+            None,
+            Arc::new(SttLanguageSource::unconnected()) as Arc<dyn ServiceLanguageSource>,
+        ),
+    };
     let language_registry = bundled_registry_arc();
-    let stt_source = Arc::new(UnconnectedServiceLanguageSource) as Arc<dyn ServiceLanguageSource>;
     let language_intersection = Arc::new(LanguageIntersectionService::new(
         language_registry,
         llm_language_source,
-        stt_source,
+        stt_language_source,
     ));
     language_intersection.refresh().await;
     tokio::spawn(Arc::clone(&language_intersection).run_polling());
@@ -101,14 +113,6 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(address = %config.bind_addr, "RockServer listening");
 
-    let unavailable = Arc::new(rockserver::voice::UnavailableSpeechRecognizer)
-        as Arc<dyn rockserver::voice::StreamingSpeechRecognizer>;
-    let buffered_speech_recognizer = YandexSpeechKitRecognizer::optional_from_env()?
-        .map(|provider| Arc::new(provider) as Arc<dyn rockserver::voice::StreamingSpeechRecognizer>)
-        .unwrap_or_else(|| Arc::clone(&unavailable));
-    let streaming_speech_recognizer = YandexSpeechKitStreamingRecognizer::optional_from_env()?
-        .map(|provider| Arc::new(provider) as Arc<dyn rockserver::voice::StreamingSpeechRecognizer>)
-        .unwrap_or(unavailable);
     let yandex_home = YandexHomeClient::optional_from_env()?;
     if let Some(lifecycle) = embedder_lifecycle {
         tokio::spawn(lifecycle.run());
@@ -117,13 +121,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         listener,
         rockserver::http::router_with_all_services(
             search_service,
-            (
-                rockserver::voice::SpeechRecognizers::new(
-                    buffered_speech_recognizer,
-                    streaming_speech_recognizer,
-                ),
-                voice_command_interpreter,
-            ),
+            (stt_service, voice_command_interpreter),
             rockserver::http::DEFAULT_VOICE_COMMAND_TIMEOUT,
             config.api_bearer_token,
             account_store,

@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -22,7 +22,7 @@ use crate::{
     search::{InMemoryStationRepository, SearchService},
 };
 
-static TRANSPORT_TEST_GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+use super::TRANSPORT_TEST_GATE;
 
 #[test]
 fn controller_only_connections_do_not_require_a_runtime_snapshot() {

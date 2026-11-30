@@ -6,8 +6,9 @@ use serde_json::{Value as JsonValue, json};
 use serde_yaml::Value;
 
 use super::common::{
-    DEVICE_CONTROL_FIXTURES, FIXTURE_DIRECTORY, OPENAPI, collect_contract_links, fixture_at,
-    fixture_schema, load_fixture, value_at,
+    DEVICE_CONTROL_FIXTURES, FIXTURE_DIRECTORY, OPENAPI, assert_component_invalid,
+    assert_component_valid, collect_contract_links, fixture_at, fixture_schema, load_fixture,
+    value_at,
 };
 
 #[test]
@@ -462,5 +463,104 @@ fn device_control_v1_golden_fixtures_match_schemas_and_flows() {
                 .and_then(JsonValue::as_i64)
                 .expect("snapshot runtime_state must be revisioned"),
         "the upsert must advance the device's monotonic state_revision over the snapshot"
+    );
+}
+
+/// The E7 third voice input form: `voice.command` on the control channel.
+#[test]
+fn voice_command_ingest_is_declared_and_validated_as_untrusted() {
+    let document: JsonValue = serde_yaml::from_str(OPENAPI)
+        .map(|value: Value| serde_json::to_value(value).expect("OpenAPI must convert to JSON"))
+        .expect("OpenAPI YAML must parse");
+    let connect = &document["paths"]["/api/v1/devices/connect"]["get"];
+    let client_kinds: Vec<&str> = connect["x-websocket-client-messages"]["oneOf"]
+        .as_array()
+        .expect("client message set")
+        .iter()
+        .filter_map(|message| {
+            message["$ref"]
+                .as_str()
+                .map(|reference| reference.rsplit('/').next().expect("reference name"))
+        })
+        .collect();
+    let server_kinds: Vec<&str> = connect["x-websocket-server-messages"]["oneOf"]
+        .as_array()
+        .expect("server message set")
+        .iter()
+        .filter_map(|message| {
+            message["$ref"]
+                .as_str()
+                .map(|reference| reference.rsplit('/').next().expect("reference name"))
+        })
+        .collect();
+    assert!(
+        client_kinds.contains(&"VoiceCommandMessage"),
+        "the control channel must declare the client-claimed voice command input"
+    );
+    for kind in ["VoiceCommandResultMessage", "VoiceCommandErrorMessage"] {
+        assert!(
+            server_kinds.contains(&kind),
+            "the control channel must declare {kind}"
+        );
+    }
+    // The structured payload validates like the voice command contract.
+    assert_component_valid(&document, "VoiceCommandPayload", &json!({"intent": "stop"}));
+    assert_component_valid(
+        &document,
+        "VoiceCommandPayload",
+        &json!({"intent": "play_radio", "query": {"genres": ["rock"]}}),
+    );
+    assert_component_invalid(
+        &document,
+        "VoiceCommandPayload",
+        &json!({"intent": "detonate"}),
+        "the intent vocabulary is closed",
+    );
+    assert_component_invalid(
+        &document,
+        "VoiceCommandPayload",
+        &json!({"intent": "volume_change", "volume_delta": 200}),
+        "the volume delta bounds are schema-enforced",
+    );
+    assert_component_valid(
+        &document,
+        "VoiceCommandResultPayload",
+        &json!({
+            "message_id": "40000000-0000-4000-8000-000000000009",
+            "intent": "stop",
+            "status": "succeeded"
+        }),
+    );
+    let station = json!({
+        "id": "test-station",
+        "name": "Test Station",
+        "stream_url": "https://example.com/radio.mp3",
+        "homepage_url": null,
+        "favicon_url": null,
+        "tags": [],
+        "language": null,
+        "country_code": null,
+        "codec": null,
+        "bitrate_kbps": null,
+        "score": 1.0,
+        "reason": "Matched catalog metadata.",
+        "health": "healthy"
+    });
+    assert_component_valid(
+        &document,
+        "VoiceCommandResultPayload",
+        &json!({
+            "message_id": "40000000-0000-4000-8000-000000000009",
+            "intent": "play_radio",
+            "status": "succeeded",
+            "selected_station": station,
+            "stations": [station]
+        }),
+    );
+    assert_component_invalid(
+        &document,
+        "VoiceCommandErrorPayload",
+        &json!({"code": "invalid_payload", "message": "The voice command is invalid."}),
+        "the error payload must echo the correlated message id",
     );
 }

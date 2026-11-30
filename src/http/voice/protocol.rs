@@ -14,7 +14,8 @@ use uuid::Uuid;
 
 use crate::{
     device_control::CommandStatus,
-    voice::{Intent, SpeechProviderError, SpeechRecognizerMode, TranscriptUpdate},
+    providers::stt::SttClientError,
+    voice::{Intent, TranscriptUpdate},
 };
 
 use super::super::{
@@ -22,6 +23,7 @@ use super::super::{
     state::{PublicLimit, PublicLimitState},
     transport::{NormalizedQueryDto, StationResultDto},
 };
+use super::mapping::{PublicVoiceError, stream_failure};
 
 pub(super) const MAX_STREAM_AUDIO_CHUNK_BYTES: usize = 32 * 1024;
 pub(super) const MAX_STREAM_AUDIO_BYTES: usize = 2 * 1024 * 1024;
@@ -29,6 +31,8 @@ pub(super) const MAX_STREAM_AUDIO_SECONDS: usize = 60;
 pub(super) const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(75);
 pub(super) const DEFAULT_STREAM_OPERATION_TIMEOUT: Duration = Duration::from_secs(15);
+/// Contract §4 recognition budget granted to the service after `Commit`.
+pub(super) const STT_RECOGNITION_BUDGET: Duration = Duration::from_secs(10);
 pub(super) const VOICE_COMMAND_LIMIT: PublicLimit = PublicLimit {
     requests: 12,
     burst: 4,
@@ -60,6 +64,9 @@ pub(super) enum VoiceStreamStartDto {
         sample_rate_hz: u32,
         #[serde(default)]
         surface_id: Option<String>,
+        /// Deprecated since E7: the value is still validated against the frozen
+        /// vocabulary but no longer selects a recognizer — the STT service picks
+        /// the recognition mode per communication language.
         #[serde(default)]
         recognizer_mode: Option<String>,
         #[serde(default)]
@@ -68,6 +75,9 @@ pub(super) enum VoiceStreamStartDto {
         exclude_station_ids: Vec<String>,
     },
 }
+
+/// Start-frame values still accepted by the deprecated `recognizer_mode` field.
+const LEGACY_RECOGNIZER_MODES: [&str; 2] = ["buffered_v1", "streaming_v3"];
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -85,7 +95,6 @@ pub(super) struct ValidatedVoiceStreamStart {
     pub(super) locale: String,
     pub(super) sample_rate_hz: u32,
     pub(super) surface_id: Option<String>,
-    pub(super) recognizer_mode: SpeechRecognizerMode,
     pub(super) limit: usize,
     pub(super) exclude_station_ids: BTreeSet<String>,
 }
@@ -103,17 +112,17 @@ impl TryFrom<VoiceStreamStartDto> for ValidatedVoiceStreamStart {
             exclude_station_ids,
         } = value;
         let mut details = Map::new();
-        let recognizer_mode = match recognizer_mode.as_deref().unwrap_or("buffered_v1") {
-            "buffered_v1" => SpeechRecognizerMode::BufferedV1,
-            "streaming_v3" => SpeechRecognizerMode::StreamingV3,
-            _ => {
-                details.insert(
-                    "recognizer_mode".to_owned(),
-                    json!("must be buffered_v1 or streaming_v3"),
-                );
-                SpeechRecognizerMode::default()
-            }
-        };
+        // The mode itself is ignored (deprecated since E7), but a value outside the
+        // frozen vocabulary stays a validation failure exactly as before.
+        if recognizer_mode
+            .as_deref()
+            .is_some_and(|mode| !LEGACY_RECOGNIZER_MODES.contains(&mode))
+        {
+            details.insert(
+                "recognizer_mode".to_owned(),
+                json!("must be buffered_v1 or streaming_v3"),
+            );
+        }
         if sample_rate_hz != 16_000 {
             details.insert("sample_rate_hz".to_owned(), json!("must equal 16000"));
         }
@@ -135,7 +144,6 @@ impl TryFrom<VoiceStreamStartDto> for ValidatedVoiceStreamStart {
                 locale: validated.locale,
                 sample_rate_hz,
                 surface_id,
-                recognizer_mode,
                 limit: validated.limit.min(10),
                 exclude_station_ids: validated.exclude_station_ids,
             }),
@@ -149,8 +157,8 @@ impl TryFrom<VoiceStreamStartDto> for ValidatedVoiceStreamStart {
     }
 }
 
-pub(super) enum StreamOperationError {
-    Provider(SpeechProviderError),
+pub(super) enum StreamOperationError<E> {
+    Provider(E),
     Timeout,
 }
 
@@ -193,7 +201,7 @@ pub(super) enum VoiceStreamServerEvent {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum VoiceStreamErrorCode {
+pub(crate) enum VoiceStreamErrorCode {
     ProtocolError,
     ValidationFailed,
     SpeechProviderUnavailable,
@@ -305,9 +313,9 @@ pub(super) fn newest_final_transcript(updates: &[TranscriptUpdate]) -> Option<St
         .filter(|transcript| !transcript.is_empty())
 }
 
-pub(super) async fn speech_operation<T>(
-    operation: impl Future<Output = Result<T, SpeechProviderError>>,
-) -> Result<T, StreamOperationError> {
+pub(super) async fn speech_operation<T, E>(
+    operation: impl Future<Output = Result<T, E>>,
+) -> Result<T, StreamOperationError<E>> {
     match tokio::time::timeout(DEFAULT_STREAM_OPERATION_TIMEOUT, operation).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(StreamOperationError::Provider(error)),
@@ -337,19 +345,13 @@ pub(super) async fn send_transcript_updates(
 pub(super) async fn send_speech_failure(
     socket: &mut WebSocket,
     request_id: &str,
-    error: StreamOperationError,
+    error: StreamOperationError<SttClientError>,
 ) {
     match error {
         StreamOperationError::Provider(error) => {
-            log_speech_error(request_id, &error);
-            let _ = send_stream_error(
-                socket,
-                request_id,
-                VoiceStreamErrorCode::SpeechProviderError,
-                "Streaming speech recognition failed.",
-                json!({}),
-            )
-            .await;
+            let (code, message): PublicVoiceError = stream_failure(&error);
+            log_stt_error(request_id, &error);
+            let _ = send_stream_error(socket, request_id, code, message, json!({})).await;
         }
         StreamOperationError::Timeout => {
             let _ = send_stream_error(
@@ -364,8 +366,9 @@ pub(super) async fn send_speech_failure(
     }
 }
 
-pub(super) fn log_speech_error(request_id: &str, _error: &SpeechProviderError) {
-    tracing::warn!(%request_id, "streaming speech recognition failed");
+/// Logs a sanitized STT failure line without transcripts or credentials.
+pub(super) fn log_stt_error(request_id: &str, error: &SttClientError) {
+    tracing::warn!(%request_id, %error, "streaming speech recognition failed");
 }
 
 pub(super) async fn send_stream_error(

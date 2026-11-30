@@ -87,7 +87,8 @@ Production values находятся вне Git: например, в root-owned
 | `POSTGRES_PASSWORD` | secret | `__INJECTED_OUTSIDE_GIT__`; не повторяется в URL, shell history или YAML |
 | `ROCKSERVER_API_BEARER_TOKEN` | secret | `__INJECTED_OUTSIDE_GIT__`; случайный уникальный production credential минимум 32 bytes |
 | `RUST_LOG` | non-secret | безопасный уровень без request body, credentials или personal data |
-| `YANDEX_AI_API_KEY`, `YANDEX_FOLDER_ID` | optional secret/restricted configuration | отсутствуют, пока провайдер не утверждён; оба задаются вместе |
+| `YANDEX_AI_API_KEY`, `YANDEX_FOLDER_ID` | optional secret/restricted configuration | оба задаются вместе; сам `rockserver` их больше не читает (после E6/E7 их читают только контейнеры сервисов из `rockmodules`), launcher по-прежнему переносит пару в `release.env` |
+| `ROCKSERVER_STT_ADDR`, `ROCKSERVER_STT_TOKEN` | optional non-secret / secret | адрес (`host:port`) и общий bearer токен gRPC STT-сервиса (`stt.v1`); пустой адрес = голосовой ввод недоступен, текстовый поиск работает (E7) |
 | `YANDEX_HOME_CLIENTID`, `YANDEX_HOME_SECRET` | optional OAuth client configuration | задаются вместе для пользовательского read-only подключения Яндекс Дома; не выводятся и не хранятся в Git |
 
 The service now requires `ROCKSERVER_API_BEARER_TOKEN` and `DATABASE_URL` at startup. It does not
@@ -211,11 +212,10 @@ use that exact local tag. There is no `latest`, remote Git build/
 pull, GitHub, GHCR, external registry, or registry credential in the staging path.
 
 The launcher reads the ignored root `.env` and copies only allowlisted `YANDEX_AI_API_KEY`,
-`YANDEX_FOLDER_ID`, `YANDEX_SPEECHKIT_API_KEY`, `YANDEX_SPEECHKIT_FOLDER_ID`,
-`YANDEX_HOME_CLIENTID`, and `YANDEX_HOME_SECRET`; absent
+`YANDEX_FOLDER_ID`, `YANDEX_HOME_CLIENTID`, and `YANDEX_HOME_SECRET`; absent
 optional values are omitted. It writes one UTF-8 env entry per line; the remote root-owned
 `/opt/rockserver/release.env` is mode `0600`. Repeated runs replace only owner-controlled settings
-and those six optional Yandex entries while preserving generated `POSTGRES_PASSWORD`,
+and those four optional Yandex entries while preserving generated `POSTGRES_PASSWORD`,
 `ROCKSERVER_API_BEARER_TOKEN`, and database settings. No secret value appears in summaries or
 release metadata. Deploy-time `pg_dump` is disabled by operator decision
 (2026-09-25): the small VPS does not dump the database on each release, and
@@ -277,6 +277,43 @@ Enabling the LLM service in production:
    parsing without startup errors.
 4. If the LLM service or its upstream provider fails, `rockserver` degrades gracefully to deterministic
    parsing and language-module dictionaries.
+
+### Speech recognition service and the voice proxy (E7)
+
+Audio recognition is served by the `stt.v1` gRPC service of the modules repository
+(`rock-llm-service` at commit `9fab628`+, image `rock-stt:local`, compose service `stt`, gRPC `:8083`,
+metrics `:9093`).
+`rockserver` no longer calls Yandex SpeechKit itself and carries no SpeechKit credentials: the
+public voice WebSocket proxies each session to `Recognize`, while the public limits
+(2 MiB / 60 s / 32 KiB per chunk) stay enforced in `rockserver` before anything reaches the service.
+
+Enabling the STT service in production (not performed by the E7 release itself):
+
+1. Build the image from `rockmodules`: `docker build -f deploy/Dockerfile.stt -t rock-stt:local .`
+   and start it with the `deploy/compose.stt.yaml` fragment on the shared network.
+2. **Egress:** unlike the embedder, the STT container needs outbound internet access to Yandex
+   SpeechKit (`https://stt.api.cloud.yandex.net`). The compose network must NOT be `internal: true`
+   (the fragment uses `rock-net` without `internal`).
+3. Pass the service environment from the protected environment only (never Git):
+   `ROCK_MODULES_TOKEN` (required), `YANDEX_SPEECHKIT_API_KEY` and `YANDEX_SPEECHKIT_FOLDER_ID`,
+   `PROVIDERS_DIR=/app/providers`, and `STT_MAX_BUFFERED_BYTES` (default `33554432` = 32 MiB, the
+   shared pool for per-session audio buffers; a session exceeding it ends with `LIMIT_EXCEEDED` and
+   new sessions are rejected while no space is free).
+4. **Keys (owner decision from the E7-S acceptance):** production has no dedicated
+   `YANDEX_SPEECHKIT_*` pair. Pass `YANDEX_SPEECHKIT_API_KEY` / `YANDEX_SPEECHKIT_FOLDER_ID` with the
+   values of the shared folder key (`YANDEX_AI_API_KEY` / `YANDEX_FOLDER_ID`), which authorizes SpeechKit.
+5. Point `rockserver` at the service via `ROCKSERVER_STT_ADDR` (`host:port`) and
+   `ROCKSERVER_STT_TOKEN` (the same `ROCK_MODULES_TOKEN`) in `/opt/rockserver/release.env`.
+   Optional deadline overrides: `ROCKSERVER_STT_SESSION_TIMEOUT_MS` (default 70000 = 60 s audio +
+   10 s recognition, applied as the `grpc-timeout` of the whole `Recognize` stream) and
+   `ROCKSERVER_STT_INFO_TIMEOUT_MS` (default 5000, for `Languages`).
+6. When `ROCKSERVER_STT_ADDR` is empty, the process starts healthy, the public voice WebSocket
+   (`GET /api/v1/voice/stream`) answers every session with `speech_provider_unavailable`, and text
+   search plus the transcript endpoint (`POST /api/v1/voice/command`) keep working — this is the
+   rollback scenario of the specification ("the only STT is down: voice is unavailable, text works").
+   A set address without a token is a startup error.
+
+Release order: the service first, then the `rockserver` release that points at it.
 
 Local validation, with no VPS or credential/network use:
 

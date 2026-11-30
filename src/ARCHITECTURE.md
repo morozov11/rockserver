@@ -22,7 +22,7 @@ import work.
 | `auth` | Passkey account, browser session, device pairing, and native-session contracts. | User/device authentication. |
 | `catalog` | Catalog records, shared release validation, and controlled imports. | Station catalog ownership or imports. |
 | `config`, `telemetry` | Process configuration validation and safe structured logs. | Startup configuration or operational logging. |
-| `grpc` | Vendored `embed.v1`/`google.rpc` schemas compiled by `build.rs` into tonic/prost types. | Neural-service contract types. |
+| `grpc` | Vendored `embed.v1`/`llm.v1`/`stt.v1`/`google.rpc` schemas compiled by `build.rs` into tonic/prost types. | Neural-service contract types. |
 | `device_control` | Transport-free protocol-v1 models, validation, lifecycle, and store contract. | Any control model or persisted control record. |
 | `device_control_auth` | Server-derived native principal for control ingress. | Control authentication only. |
 | `device_control_command` | Owner-scoped command admission, idempotency, delivery, and terminal results. | Executing a typed control command. |
@@ -32,14 +32,15 @@ import work.
 | `mobile_export` | Deterministic SQLite export for RockMobile offline catalog use. | Mobile catalog export. |
 | `personal_data` | Account-owned favourites and playback-history sync domain: validated records, last-writer-wins merge, bounds, retention, and the store contract. | Personal-data sync records, limits, or persistence. |
 | `persistence` | PostgreSQL implementations, migrations, and startup backend selection. | SQL, durable state, or repository wiring. |
-| `providers` | Bounded adapters for Radio Browser, Yandex, and embedding providers. | External-service request/response mechanics. |
+| `providers` | Bounded adapters for Radio Browser, Yandex, and the neural-service clients. | External-service request/response mechanics. |
 | `providers/embedder/` | gRPC client of the embedding service (`embed.v1`): config, deadline/breaker client, error mapping, switchable search adapter, versioned-table backfill, and the startup lifecycle. | Embedding-service calls or the versioned vector table. |
+| `providers/llm/` | gRPC client of the LLM service (`llm.v1`): config, deadline/breaker client, response mapping, query-parser and command-interpreter adapters with deterministic fallback, and the language source. | Intent or command parsing against the LLM service. |
+| `providers/stt/` | gRPC client of the STT service (`stt.v1`): config, deadline/breaker client, error classification, the WebSocket-to-`Recognize` proxy session, and the language source. | Audio recognition against the STT service. |
 | `search` | Normalized query, parsing/embedding traits, filters, ranking, and station repository contract. | Search meaning, ranking, or repository-neutral behavior. |
 | `station_icons` | Persistent storage, normalization, and coordinator for station-icon artifacts. | Station icons, storage, or background icon import. |
-| `voice` | Provider-neutral speech and voice-command models. | Speech recognition or recognized-command flow. |
+| `voice` | Provider-neutral voice-command models with their validation invariants, and the transcript DTO shared by the STT proxy and the voice transport. | Recognized-command flow. |
 
-The `speech` and `voice_command` modules in `lib.rs` are compatibility re-exports; new code uses
-`voice` directly.
+The `voice_command` module in `lib.rs` is a compatibility re-export; new code uses `voice` directly.
 
 ## Focused submodule maps
 
@@ -51,16 +52,34 @@ The `speech` and `voice_command` modules in `lib.rs` are compatibility re-export
   and native-session flows. `rows.rs` owns private SQL row conversions; it is not a domain-model
 - `persistence/embedding_version/` owns the versioned `station_embeddings_v{N}` storage: the canonical `stations.fields_hash` format, `ensure_table` schema verification, pending reads, and import-race-safe vector writes on one advisory-locked connection.
   home.
-- `http/control/` keeps protocol framing/serialization (`protocol.rs`), revision admission and validation (`state.rs`), and transport/unit tests (`tests.rs`) apart from the WebSocket ingress lifecycle (`control.rs`).
+- `http/control/` keeps protocol framing/serialization (`protocol.rs`), revision admission and validation (`state.rs`), client-claimed structured voice commands and their per-connection in-flight budget (`voice_ingest.rs`, tests in `voice_ingest_tests.rs` with `support.rs`, `ws.rs`, and thematic suites), and transport/unit tests (`tests.rs`) apart from the WebSocket ingress lifecycle (`control.rs`).
 - `http/endpoints/` separates Axum route definitions (`routes.rs`) and state assembly via
   `RouterBuilder` (`builder.rs`) from endpoint convenience facades and unit tests (`tests.rs`).
 - `personal_data/` separates domain sync records, limits, and the `PersonalDataStore` trait (`domain.rs`) from the in-memory merge/retention implementation (`in_memory.rs`) and unit test coverage (`tests.rs`). Its root is a stable facade.
 - `admin/` separates administrator identity models, DTOs, and the `AdminStore` trait (`domain.rs`) from deterministic in-memory session and credential tracking (`fake.rs`) and unit tests (`tests.rs`). Its root is a stable facade.
 - `device_control_command/` separates station catalog resolution (`catalog.rs`), target capability and role validation (`target_validation.rs`), and the stateful in-flight command router lifecycle (`router.rs`) with dedicated unit test coverage (`tests.rs`). Its root is a stable facade.
-- `http/voice/` separates wire protocol framing, JSON events, error codes, and device voice intent
-  planning/execution from the streaming WebSocket and REST command lifecycle.
+- `http/voice/` is a thin transport facade: `stream.rs` runs one voice WebSocket session
+  (admission, the STT proxy, the `select!` loop over client frames and service events), `search.rs`
+  resolves the final transcript of legacy sessions, `transcript.rs` serves the transcript-only
+  endpoint, `protocol.rs` holds wire DTOs and the frozen error vocabulary, and `mapping.rs` maps
+  STT service failures onto those public codes.
+- `http/voice/device/` starts from `device.rs`, the device session on the public voice WebSocket
+  (admission against the manifest, interpretation, framing). `execution.rs` executes one structured
+  command for both input channels, `intent_mapping.rs` translates intents and errors onto the
+  device-control vocabularies, `query.rs` holds the wake-word and ranking-term text rules, and
+  `favourites.rs` implements the `add_favorite` intent.
+- `providers/stt/` separates the tonic client with its stream-outcome recording (`client.rs`),
+  environment configuration (`config.rs`), error classification (`error.rs`), the service trait and
+  stream wrappers (`traits.rs`), the WebSocket-to-`Recognize` proxy session (`proxy.rs`), and the
+  language source (`language_source.rs`), with unit tests in `tests/client.rs` (in-process tonic
+  server) and `tests/proxy.rs` (trait fake).
 - `search/` separates domain query and station models and the `StationRepository` trait (`domain.rs`), in-memory and unavailable pinned repository implementations (`in_memory.rs`), and the multi-stage search service and progressive genre fallback orchestration (`service.rs`). Its root is a stable facade.
-- `tests/openapi_contract/` separates OpenAPI contract verification by domain area (`surface.rs`, `device_control.rs`, `device_catalog.rs`, `voice_stream.rs`, `personal_sync.rs`) with shared schema validators and fixture specifications in `common.rs`.
+- `tests/openapi_contract/` separates OpenAPI contract verification by domain area (`surface.rs`, `device_control.rs`, `device_catalog.rs`, `voice_stream.rs`, `search.rs`, `personal_sync.rs`, `ha_bridge.rs`, `relay.rs`) with shared schema validators and fixture specifications in `common.rs`.
+- `tests/voice_stream_api.rs` and `tests/voice_command_api.rs` keep the frozen public voice
+  expectations, driven by an in-process fake of the STT service contract; `tests/voice_stt_proxy_api.rs`
+  covers the E7 proxy behavior itself through thematic submodules under
+  `tests/voice_stt_proxy_api/` (`fallback.rs`, `cycle.rs`, `service_errors.rs`, `transcripts.rs`,
+  `compatibility.rs`, `limits.rs`) with the shared fake and WebSocket client in `common.rs`.
 - `tests/postgres_integration/` separates database integration coverage into focused thematic submodules (`admin.rs`, `account.rs`, `account_cleanup.rs`, `yandex_home.rs`, `device_control.rs`, `migrations.rs`, `shared_catalog.rs`, `personal_data.rs`) behind a single test binary target with shared inspection helpers in `common.rs`.
 
 ## Tests and safe reading order
@@ -68,7 +87,8 @@ The `speech` and `voice_command` modules in `lib.rs` are compatibility re-export
 Unit tests sit in the owning module or its private `tests.rs` sibling and use deterministic fakes.
 Cross-boundary API and PostgreSQL coverage is organized into thematic submodules under `tests/`
 (e.g. `tests/openapi_contract/`, `tests/postgres_integration/`) behind minimal facades; integration
-tests must not be merged into multi-thousand-line single files. Live provider tests are explicitly
-ignored and must be run only with owner authorization. For a change, read the root module, its focused
+tests must not be merged into multi-thousand-line single files. Tests that need a real PostgreSQL or
+reference data are explicitly ignored and must be run only with owner authorization; no test calls a
+real recognizer, LLM, or external network. For a change, read the root module, its focused
 submodule map, the nearest unit test, and then the external contract or integration test. Do not load
 unrelated provider, SQL, or fixture code first.

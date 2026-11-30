@@ -1,6 +1,16 @@
 # Project status
 
-Last updated: 2026-11-15
+Last updated: 2026-11-30
+
+## E7 STT service client and voice proxy — 2026-11-30
+
+- Stage E7 is implemented locally (nothing committed, production not deployed). The public voice WebSocket now proxies every session to the neural STT service (`stt.v1`, proto vendored from `rockmodules` `9fab628`); rockserver calls no speech recognizer itself and carries no SpeechKit credentials. Public voice limits stay in rockserver and are enforced before the service; service failures map onto the existing public voice error codes (no new codes); the breaker follows the LLM rule (transport failures and deadlines only).
+- `recognizer_mode` is deprecated and ignored: the service selects the recognition mode per communication language. Behavior change for `streaming_v3` clients: no interim transcripts for ru/en (buffered provider) — only the final after commit. Interim transcripts are forwarded when the service's provider streams them.
+- Three input forms are in place: audio (proxy), ready text (`POST /api/v1/voice/command`, logged as `client_claimed`), ready command (only `voice.command` on the authenticated device-control channel, validated as untrusted data, logged as `client_claimed`, max 4 in flight per connection). The public voice WebSocket still rejects structured commands.
+- Language intersection now includes the real STT `Languages` poll (`SttLanguageSource`).
+- Current stage: E7 done locally; next is production enablement — start the `rock-stt` container (image from `rockmodules`, egress network, `PROVIDERS_DIR`, `STT_MAX_BUFFERED_BYTES`, `YANDEX_SPEECHKIT_API_KEY`/`YANDEX_SPEECHKIT_FOLDER_ID` set to the shared folder key values), then set `ROCKSERVER_STT_ADDR/TOKEN` in `release.env` and release rockserver. Until the address is set, production voice answers `speech_provider_unavailable` while text search and the transcript endpoint keep working.
+- Known limitations: with the STT status `Unknown`, only `en` is published, so voice sessions without an account language setting resolve to English until the next successful poll; source labels are log fields only (metrics by source are E10); the 2 MiB byte limit is unreachable at 16 kHz mono (the 60 s limit fires first, unchanged).
+- Latest verification (2026-11-30, local): `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test` clean — 295 lib unit tests, `voice_stream_api` 21, `voice_stt_proxy_api` 15, `voice_command_api` 6, `openapi_contract` 18, other suites green; async voice suites repeated five times without flakiness; `deploy/tests/ops-001-d-tests.ps1` and `deploy/verify-compose.ps1` pass. PostgreSQL integration tests ignored (no test database; no SQL changed). Live run against the real STT service from rockserver was not performed.
 
 ## E6 released; LLM service live on production — 2026-11-16
 
