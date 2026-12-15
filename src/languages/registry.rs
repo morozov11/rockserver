@@ -292,29 +292,58 @@ impl LanguageRegistry {
     }
 
     /// Expands search terms with transliterations from module dictionaries and generic script rules.
+    ///
+    /// Equivalent to flattening [`Self::transliteration_groups`]: the result is the
+    /// sorted, deduplicated union of every core term and all of its variants.
     pub fn expand_transliterations(&self, terms: &mut Vec<String>, resolved_lang: &str) {
-        let mut all = terms.iter().cloned().collect::<BTreeSet<_>>();
-        let snapshot = all.iter().cloned().collect::<Vec<_>>();
+        *terms = self
+            .transliteration_groups(terms, resolved_lang)
+            .into_iter()
+            .flatten()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+    }
 
+    /// Groups every distinct core term with its transliteration variants.
+    ///
+    /// Each group starts with the core term followed by its sorted variants:
+    /// dictionary matches in both directions plus the generic script rule
+    /// (Cyrillic → Latin, Latin → Cyrillic). A word and its transliterations
+    /// therefore form one match unit for downstream ranking (roadmap E9).
+    pub fn transliteration_groups(
+        &self,
+        core_terms: &[String],
+        resolved_lang: &str,
+    ) -> Vec<Vec<String>> {
         let module = self.get(resolved_lang).unwrap_or_else(|| self.en());
+        let mut seen = BTreeSet::new();
 
-        for term in snapshot {
-            for entry in &module.lexical.name_bases.word_transliterations {
-                if term == entry.source {
-                    all.insert(entry.target.clone());
-                } else if term == entry.target {
-                    all.insert(entry.source.clone());
+        core_terms
+            .iter()
+            .filter(|term| seen.insert((*term).clone()))
+            .map(|term| {
+                let mut variants = BTreeSet::new();
+                for entry in &module.lexical.name_bases.word_transliterations {
+                    if term == &entry.source {
+                        variants.insert(entry.target.clone());
+                    } else if term == &entry.target {
+                        variants.insert(entry.source.clone());
+                    }
                 }
-            }
 
-            if is_cyrillic_token(&term) {
-                all.insert(transliterate_ru_to_lat(&term));
-            } else if is_latin_token(&term) {
-                all.insert(transliterate_lat_to_ru(&term));
-            }
-        }
+                if is_cyrillic_token(term) {
+                    variants.insert(transliterate_ru_to_lat(term));
+                } else if is_latin_token(term) {
+                    variants.insert(transliterate_lat_to_ru(term));
+                }
+                variants.remove(term);
 
-        *terms = all.into_iter().collect();
+                let mut group = vec![term.clone()];
+                group.extend(variants);
+                group
+            })
+            .collect()
     }
 }
 

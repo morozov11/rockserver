@@ -45,6 +45,7 @@ impl LlmService for InspectingLlm {
         Ok(QueryIntent {
             action: SearchAction::Play,
             terms: vec!["rock".into()],
+            term_groups: vec![vec!["rock".into()]],
             tags: vec![self.response_tag.clone()],
             language: None,
             country_code: None,
@@ -161,6 +162,7 @@ async fn heavy_metal_query_finds_rock_stations_via_genre_hierarchy() {
         original: "heavy metal".to_owned(),
         locale: "en-US".to_owned(),
         terms: vec!["heavy".to_owned(), "metal".to_owned()],
+        term_groups: vec![vec!["heavy".to_owned()], vec!["metal".to_owned()]],
         tags: vec!["heavy metal".to_owned()],
         language: None,
         country_code: None,
@@ -198,6 +200,7 @@ async fn genre_fallback_drops_filter_when_no_hierarchy_match() {
         original: "reggae".to_owned(),
         locale: "en-US".to_owned(),
         terms: vec!["reggae".to_owned()],
+        term_groups: vec![vec!["reggae".to_owned()]],
         tags: vec!["reggae".to_owned()],
         language: None,
         country_code: None,

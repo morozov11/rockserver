@@ -21,11 +21,11 @@ fn normalized_language_contract_requires_an_explicit_request() {
 }
 
 #[test]
-fn station_result_accepts_metadata_scores_above_one() {
+fn station_result_score_is_bounded_to_the_unit_interval() {
     let document: JsonValue = serde_yaml::from_str(OPENAPI).unwrap();
     let score = &document["components"]["schemas"]["StationResult"]["properties"]["score"];
     assert_eq!(score["minimum"], json!(0));
-    assert!(score.get("maximum").is_none());
+    assert_eq!(score["maximum"], json!(1));
 
     let result = json!({
         "id": "test-station",
@@ -38,11 +38,14 @@ fn station_result_accepts_metadata_scores_above_one() {
         "country_code": null,
         "codec": null,
         "bitrate_kbps": null,
-        "score": 1.5,
-        "reason": "Matched catalog metadata.",
+        "score": 1.0,
+        "reason": "RRF 1.000: tags #1, text #1.",
         "health": "healthy"
     });
     assert_component_valid(&document, "StationResult", &result);
+    let mut above_one = result.clone();
+    above_one["score"] = json!(1.5);
+    assert_component_invalid(&document, "StationResult", &above_one, "score above one");
     let mut negative = result;
     negative["score"] = json!(-0.1);
     assert_component_invalid(&document, "StationResult", &negative, "negative score");

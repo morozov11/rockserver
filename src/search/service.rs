@@ -4,8 +4,8 @@ use std::{sync::Arc, time::Instant};
 
 use super::{
     domain::{
-        MIN_RELEVANCE_SCORE, RankedStation, RepositoryError, SearchConstraints, SearchOutcome,
-        SearchQuery, Station, StationRepository,
+        RankedStation, RepositoryError, SearchConstraints, SearchOutcome, SearchQuery, Station,
+        StationRepository,
     },
     embedding::{Embedding, EmbeddingProvider},
     language::explicit_language_code,
@@ -105,11 +105,12 @@ impl SearchService {
 
     /// Returns matching stations ordered by score descending and station ID ascending.
     ///
-    /// When the exact genre filter produces no results, the search progressively
-    /// relaxes the filter using the genre hierarchy (e.g. `"heavy metal"` falls
-    /// back to stations tagged `"rock"`).  If even the broadest ancestor yields
-    /// nothing, the genre constraint is dropped entirely while keeping the
-    /// minimum relevance score gate.
+    /// The repository already applied the relevance threshold before paging, so
+    /// every returned station is a retained candidate and `total_matches` agrees
+    /// with the page. When the exact genre filter produces no results, the search
+    /// progressively relaxes the filter using the genre hierarchy (e.g. `"heavy
+    /// metal"` falls back to stations tagged `"rock"`). If even the broadest
+    /// ancestor yields nothing, the genre constraint is dropped entirely.
     pub async fn search(
         &self,
         query: &SearchQuery,
@@ -138,7 +139,7 @@ impl SearchService {
         taxonomy: &GenreTaxonomy,
     ) -> Result<Vec<RankedStation>, RepositoryError> {
         let repository_started_at = Instant::now();
-        let mut stations = self
+        let stations = self
             .repository
             .search(query, constraints, embedding)
             .await?;
@@ -148,7 +149,6 @@ impl SearchService {
             result_count = stations.len(),
             "station search stages completed"
         );
-        stations.retain(|station| station.score >= MIN_RELEVANCE_SCORE);
 
         let with_genre: Vec<_> = stations
             .iter()
@@ -172,7 +172,7 @@ impl SearchService {
             }
         }
 
-        // Last resort: drop genre filter, keep only MIN_RELEVANCE_SCORE gate.
+        // Last resort: drop genre filter; the repository's relevance threshold still holds.
         Ok(stations)
     }
 
@@ -261,6 +261,7 @@ impl SearchService {
                 // Partial fallback: keep provider's hard genre tags, but use deterministic
                 // `terms` for token/sub-token and trigram name matching.
                 intent.terms = deterministic.terms;
+                intent.term_groups = deterministic.term_groups;
                 intent.raw_query = deterministic.raw_query;
                 intent.core_term_count = deterministic.core_term_count;
             }

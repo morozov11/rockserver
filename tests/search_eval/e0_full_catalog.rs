@@ -32,12 +32,13 @@ use sqlx::PgPool;
 
 use super::e0_semantic::{self, Metrics};
 
-const FIXTURE: &str = include_str!("../fixtures/search_eval_e0_full_catalog.json");
-const DISPOSABLE_ENV: &str = "ROCKSERVER_SEARCH_EVAL_DISPOSABLE";
-const EMBEDDER_ENV: &str = "ROCKSERVER_SEARCH_EVAL_WITH_EMBEDDER";
+pub(super) const FIXTURE: &str = include_str!("../fixtures/search_eval_e0_full_catalog.json");
+pub(super) const DISPOSABLE_ENV: &str = "ROCKSERVER_SEARCH_EVAL_DISPOSABLE";
+pub(super) const EMBEDDER_ENV: &str = "ROCKSERVER_SEARCH_EVAL_WITH_EMBEDDER";
 const CATALOG_SHA256: &str = "ad469d405f177d7e476cf9b3d9985497d0e2c6132ac0f3ce14485f4eab402073";
+
 /// The `rockcast/src/voice/rank.rs` regression cases must stay in the ru set (RC2 gate).
-const MANDATORY_RU_SPOKEN: &[(&str, &str)] = &[
+pub(super) const MANDATORY_RU_SPOKEN: &[(&str, &str)] = &[
     (
         "включи радио рок",
         "rb-1380f2d6-2312-49c0-a618-f44ff83c3f75",
@@ -86,6 +87,11 @@ pub(super) struct PreparedCase {
     pub(super) category: String,
     pub(super) query: String,
     pub(super) relevant: Vec<String>,
+}
+
+/// The parsed reference sets; labels are validated by `validated_fixture`.
+pub(super) fn fixture() -> E0Fixture {
+    serde_json::from_str(FIXTURE).expect("valid E0 fixture JSON")
 }
 
 async fn validated_fixture() -> (E0Fixture, BTreeSet<String>) {
@@ -309,6 +315,8 @@ async fn e0_evaluates_full_catalog_through_postgres_search() {
         }
         if semantic_enabled {
             e0_semantic::assert_against_semantic_baseline(&set.language, &overall);
+        } else {
+            e0_semantic::assert_against_metadata_baseline(&set.language, &overall);
         }
         let mut paraphrase = Metrics::default();
         for case in &set.paraphrase_cases {

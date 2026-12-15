@@ -24,8 +24,12 @@ pub struct QueryParserInput {
 pub struct QueryIntent {
     /// Whether the caller should immediately play or only display matches.
     pub action: SearchAction,
-    /// Lowercase terms that participate in metadata matching.
+    /// Lowercase terms that participate in metadata matching: the core terms
+    /// plus every transliteration variant.
     pub terms: Vec<String>,
+    /// Each core term followed by its transliteration variants. A word and its
+    /// transliterations count as one match when text is ranked.
+    pub term_groups: Vec<Vec<String>>,
     /// Normalized catalog tags inferred from the request.
     pub tags: Vec<String>,
     /// Optional ISO 639 language hard filter.
@@ -132,7 +136,7 @@ pub(super) fn validate_intent_with_taxonomy(
     let raw_query = terms.join(" ");
     let core_term_count = terms.len();
 
-    expand_transliterations(&mut terms);
+    let term_groups = expand_transliterations(&mut terms);
 
     let tags = taxonomy.filter_canonical(intent.tags);
     let language = intent
@@ -162,6 +166,7 @@ pub(super) fn validate_intent_with_taxonomy(
     Ok(QueryIntent {
         action: intent.action,
         terms,
+        term_groups,
         tags,
         language,
         country_code,
@@ -177,12 +182,13 @@ pub(super) fn deterministic_intent(original: &str, _locale: &str) -> QueryIntent
     remove_stop_words(&mut terms);
     let raw_query = terms.join(" ");
     let core_term_count = terms.len();
-    expand_transliterations(&mut terms);
+    let term_groups = expand_transliterations(&mut terms);
     let tags = canonical_tags(terms.clone());
 
     QueryIntent {
         action: SearchAction::Play,
         terms,
+        term_groups,
         tags,
         language,
         country_code,
@@ -253,8 +259,15 @@ pub(super) fn remove_stop_words(terms: &mut Vec<String>) {
 }
 
 /// Expands query terms with transliterated equivalents.
-pub(super) fn expand_transliterations(terms: &mut Vec<String>) {
-    crate::languages::bundled_registry().expand_transliterations(terms, "ru");
+///
+/// Returns the core-term groups the flat term list was expanded from; the
+/// communication-language module is always the Russian one, which carries the
+/// station-name transliteration dictionary.
+pub(super) fn expand_transliterations(terms: &mut Vec<String>) -> Vec<Vec<String>> {
+    let registry = crate::languages::bundled_registry();
+    let groups = registry.transliteration_groups(terms, "ru");
+    registry.expand_transliterations(terms, "ru");
+    groups
 }
 
 pub(super) fn infer_country_code(terms: &[String]) -> Option<String> {
@@ -272,6 +285,7 @@ mod tests {
         let intent = validate_intent(QueryIntent {
             action: SearchAction::Play,
             terms: vec![" Jazz ".to_owned(), "jazz".to_owned()],
+            term_groups: Vec::new(),
             tags: vec![" Calm ".to_owned()],
             language: Some("EN".to_owned()),
             country_code: Some("us".to_owned()),
@@ -292,6 +306,7 @@ mod tests {
         let error = validate_intent(QueryIntent {
             action: SearchAction::Play,
             terms: vec!["jazz".to_owned()],
+            term_groups: Vec::new(),
             tags: Vec::new(),
             language: Some("english".to_owned()),
             country_code: None,

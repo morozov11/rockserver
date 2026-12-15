@@ -39,6 +39,9 @@ mod search_prefilter;
 #[path = "postgres_integration/search_ann.rs"]
 mod search_ann;
 
+#[path = "postgres_integration/search_fusion.rs"]
+mod search_fusion;
+
 #[path = "postgres_integration/search_taxonomy.rs"]
 mod search_taxonomy;
 

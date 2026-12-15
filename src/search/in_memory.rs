@@ -5,12 +5,14 @@ use std::io;
 use async_trait::async_trait;
 
 use super::{
+    RankedCandidate,
     domain::{
         RankedStation, RepositoryError, SearchConstraints, SearchQuery, Station, StationHealth,
         StationRepository,
     },
     embedding::Embedding,
-    ranking::rank_stations,
+    paginate,
+    ranking::{compare, lexical_candidates},
 };
 
 /// A small, built-in station catalog for deterministic local search.
@@ -164,17 +166,43 @@ impl InMemoryStationRepository {
     pub(crate) fn with_legacy_fixture_catalog() -> Self {
         Self::legacy_fixture_catalog()
     }
+
+    /// Builds a repository over explicit stations.
+    ///
+    /// The catalog keeps no stream health, so callers pass the stations that
+    /// have a playable stream; the repository then ranks what the PostgreSQL
+    /// search ranks.
+    pub fn from_stations(stations: Vec<Station>) -> Self {
+        Self { stations }
+    }
+
+    /// Unthresholded lexical candidates of one query, fused and ordered exactly as
+    /// the PostgreSQL repository reports them before its own threshold.
+    pub fn search_candidates(
+        &self,
+        query: &SearchQuery,
+        constraints: &SearchConstraints,
+    ) -> Vec<RankedCandidate> {
+        let mut candidates = lexical_candidates(&self.stations, query, constraints);
+        candidates.sort_by(compare);
+        candidates
+    }
 }
 
 #[async_trait]
 impl StationRepository for InMemoryStationRepository {
+    /// Fuses the branches the query has input for. The embedding is ignored: the
+    /// catalog carries no station vectors, so the vector branch never executes.
     async fn search(
         &self,
         query: &SearchQuery,
         constraints: &SearchConstraints,
         _embedding: Option<&Embedding>,
     ) -> Result<Vec<RankedStation>, RepositoryError> {
-        Ok(rank_stations(&self.stations, query, constraints))
+        Ok(paginate(
+            self.search_candidates(query, constraints),
+            constraints,
+        ))
     }
 
     async fn check_readiness(&self) -> Result<(), RepositoryError> {

@@ -1,6 +1,16 @@
 # Project status
 
-Last updated: 2026-11-30
+Last updated: 2026-12-11
+
+## E9 accepted — unified RRF ranking is the reference — 2026-12-15
+
+- Roadmap stage E9 is complete and accepted (owner decision 2026-12-11): one reciprocal-rank fusion (RRF, k = 60) shared by both repositories. The PostgreSQL statement ranks four candidate branches (tags, full text, name similarity, versioned vectors) and fuses in SQL; Rust recomputes the published score from the same ranks through the shared function, so scores are bit-identical across stores and live in `(0, 1]` on every path. OpenAPI bounds `score` with `maximum: 1` and documents `total`/`has_more`; the contract test asserts the unit interval.
+- M counts the branches the query executes (a tags-only device genre request normalizes by its single branch); a word and its transliterations count as one text match (`term_groups`); the relevance threshold (`0.35`, kept as-is by the acceptance decision — see `MIN_RELEVANCE_SCORE`) applies in SQL before LIMIT/OFFSET; equal tag counts order by the station's text-branch strength before station ID (lever L1).
+- Identity audits hold: SQL and Rust fusions are bit-identical over four executed-branch sets × 5,000 random rank rows, and both repositories rank one fixture catalog to identical ids, scores, reasons, and totals (`tests/postgres_integration/search_fusion.rs`).
+- The E0 regression criterion could not be met by any threshold or tried weighting; the owner accepted the measured quality as the new reference. Baselines re-measured on the accepted build (2026-12-15) and now guarded by the evaluator: metadata — en 0.255/0.362/0.383 (top1/3/5), recall@5 0.358, recall@10 0.417, mrr 0.317, 0 empty, 19/20 non-empty negatives; ru 0.128/0.179/0.282, recall@5 0.269, recall@10 0.436, mrr 0.191, 0 empty, 9/15 negatives. Semantic — en 0.234/0.383/0.426, recall@5 0.401, recall@10 0.438, mrr 0.318, 18/20 negatives; ru 0.256/0.385/0.436, recall@5 0.393, recall@10 0.483, mrr 0.320, 7/15 negatives. Empty answers dropped from 10 to 0 in metadata mode; ru improved across the board; the known costs are metadata-en top-1 (one case) and the semantic-ru mandatory `rank.rs` case «включи радио рокс» (position 11 vs pre-E9 5). The pre-E9 numbers remain recorded in the roadmap's E9 result section.
+- Latency, accepted by the owner: the fused statement is ~1.5–2× slower than the pre-E9 one on broad queries on this box (EXPLAIN: en spoken 163→347 ms, ru spoken 140→322 ms, ru exact 74→163 ms; semantic ru spoken 220→397 ms; ~76–90 ms of the broad ones is JIT compilation). The ANN branch plans as a sequential scan over `station_embeddings_v1` (~3 ms at 16,825 stations); no index forcing.
+- A candidate with only a vector vote (1/M) stays behind the threshold, as pure semantic hits did before E9.
+- Rollback: revert of the working tree (nothing was committed).
 
 ## E7 released; STT service live on production — 2026-11-30
 

@@ -64,12 +64,15 @@ async fn lifecycle_fills_pending_stations_and_enables_vector_search() {
         "a covered catalog must not be re-embedded"
     );
 
-    // The vector-only station is reachable through the real search SQL.
+    // The vector-only stations are candidates of the real search SQL: the
+    // vector branch ranks them, and a vector vote alone stays below the
+    // relevance threshold (candidates are returned before it).
     let query = SearchQuery {
         action: SearchAction::Play,
         original: "zzz no lexical overlap".to_owned(),
         locale: "en-US".to_owned(),
         terms: vec!["zzznooverlap".to_owned()],
+        term_groups: vec![vec!["zzznooverlap".to_owned()]],
         tags: Vec::new(),
         language: None,
         country_code: None,
@@ -79,20 +82,25 @@ async fn lifecycle_fills_pending_stations_and_enables_vector_search() {
         station_name_hint_queries: Vec::new(),
     };
     let embedding = service.embed_query("anything").await.unwrap();
-    let results = repository
-        .search(
-            &query,
-            &SearchConstraints {
-                limit: 10,
-                offset: 0,
-                excluded_station_ids: Default::default(),
-            },
-            Some(&embedding),
-        )
+    let constraints = SearchConstraints {
+        limit: 10,
+        offset: 0,
+        excluded_station_ids: Default::default(),
+    };
+    let candidates = repository
+        .search_candidates(&query, &constraints, Some(&embedding))
         .await
         .unwrap();
-    assert_eq!(results.len(), 2);
-    assert_eq!(results[0].station.id, "lifecycle-alpha");
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].station.id, "lifecycle-alpha");
+    assert_eq!(candidates[0].ranks.vector, Some(1));
+    assert!(
+        repository
+            .search(&query, &constraints, Some(&embedding))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     pool.close().await;
     repository.close().await;

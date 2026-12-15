@@ -1,5 +1,24 @@
 # Task log
 
+# Task log
+
+## E9 unified RRF ranking — 2026-12-11
+
+- Goal/scope: roadmap stage E9, chosen variant «RRF in SQL» — one fusion for both repositories, score ∈ [0,1], branch ranks, threshold before paging, E0 before/after metrics.
+- Result:
+  - `src/search/ranking/` (fusion, lexical strength, pg_trgm-compatible trigrams, candidate pipeline, in-memory branches, tests) is the single score definition; `QueryIntent`/`SearchQuery` gained `term_groups` (a word + transliterations = one match); `MIN_RELEVANCE_SCORE` now applies in SQL and in the shared `paginate` before offset/limit; `METADATA_WEIGHT`/`SEMANTIC_WEIGHT` removed; tags-branch ties order by text strength (lever L1).
+  - `src/persistence/search_postgres.rs` + `sql.rs`: the production statement computes the four branch ranks and fuses with the generated `rrf_expression`; `search_candidates` (threshold 0, budget×4) on both repositories; `explain_search` for EXPLAIN. Executed branches follow the query inputs — a deliberate clarification of the roadmap's "empty branch counts in M" (a genre-only device request normalizes by one branch).
+  - Contract: OpenAPI `score` minimum 0 / maximum 1 with the RRF description, `SearchResponse` documents `total`/`has_more`, example reasons in RRF format, contract test `station_result_score_is_bounded_to_the_unit_interval`.
+  - Tests: identity (SQL↔Rust bit-identical; both repositories rank one catalog identically); `search_ann`/`search_prefilter` rewritten for the new contract; `embedding_store`/`embedding_lifecycle` assert through `search_candidates`; the `migrations` test was made order-independent (own reset + re-seed) and its `rock-antenne` top-10 assertion relaxed to "seeded rock stations rank" — the fused ranking legitimately reorders the small seeded catalog; `tests/search_eval/e9_threshold.rs` + `e9_what_if.rs` sweep the threshold and what-if branch weights offline.
+  - E0 quality (criterion NOT met; acceptance open): metadata — ru passes (calibrated T would be 0.48, negatives 9 vs baseline 1, mandatory «включи радио рок» back inside baseline), en fails top-1 only (0.255 vs 0.277) at every threshold; semantic — en fails five conditions, ru only the mandatory «включи радио рокс» (11 vs 5). What-if weights (tags/trigram × 0.5) pass metadata in both languages (en T=0.75, ru T=0.70) but nothing tried passes semantic. No unilateral formula change.
+  - Latency (owner accepted): EXPLAIN on this box — en spoken 163→347 ms, ru spoken 140→322 ms, ru exact 74→163 ms, en genre 109→188 ms, semantic ru spoken 220→397 ms; ~76–90 ms of the broad ones is JIT. ANN branch: planner-chosen seq scan over the versioned table (~3 ms at 16,825).
+- Checks: `cargo fmt --check`; `cargo clippy --all-targets --all-features -- -D warnings` (0 errors); `cargo test` 430 passed / 0 failed; `postgres_integration -- --ignored --test-threads=1` on a fresh disposable pgvector 18 — 31/31.
+- Decision (2026-12-11): the owner reviewed the numbers and accepted the current quality («принять как есть») — no formula or threshold change. Consequences, completed 2026-12-15:
+  - The E0 baselines in `tests/search_eval/e0_semantic.rs` now record the accepted build instead of the pre-E9 hybrid: metadata en 0.255/0.362/0.383, recall@5 0.358, recall@10 0.417, mrr 0.317, 19/20 negatives; ru 0.128/0.179/0.282, 0.269/0.436, mrr 0.191, 9/15 negatives. Semantic en 0.234/0.383/0.426, 0.401/0.438, mrr 0.318, 18/20; ru 0.256/0.385/0.436, 0.393/0.483, mrr 0.320, 7/15. Empty answers: 10→0 (metadata). The hard regression gates assert against these numbers again.
+  - The sweep's mandatory references (`e9_threshold.rs`) now guard the accepted positions: semantic рок 6 / рокс 11, metadata рок 4 / рокс 14.
+  - `MIN_RELEVANCE_SCORE` stays 0.35 by decision; its doc comment records why.
+- Status: implemented, verified, and accepted; evaluator green against the new baselines (re-measured 2026-12-15). No commit was made.
+
 ## E7 release and production STT bring-up — 2026-11-30
 
 - Release note: rockserver `89730a0` (CI green) deployed via OPS-001-D, `readiness=passed`, image `sha256:eda8e3ee…`; previous verified image `0aabf43` kept on the host as the rollback pair, the older `d281ed5` pair removed.

@@ -9,9 +9,12 @@ use super::{
     query::{QueryIntent, SearchAction, station_name_hint_queries},
 };
 
-/// Minimum SQL score for service results; compatible embeddings use bounded
-/// metadata and semantic contributions while metadata-only scores keep their
-/// original scale. Pure semantic results cannot pass without calibrated evidence.
+/// Minimum fused score for a public result on the RRF scale. A candidate that is
+/// ranked first in a single branch scores `1 / M` (`0.25` with a query vector,
+/// `0.33` without). The value is the pre-E9 threshold kept as-is by the owner's
+/// E9 acceptance decision (2026-12-11): a sweep over the E0 reference sets
+/// found no grid threshold that satisfies the regression criterion in every
+/// language, so `0.35` stays until the criterion or the formula is revisited.
 pub const MIN_RELEVANCE_SCORE: f64 = 0.35;
 
 /// A normalized station-search query understood by the deterministic search service.
@@ -22,8 +25,12 @@ pub struct SearchQuery {
     pub original: String,
     /// Locale used while interpreting the request.
     pub locale: String,
-    /// Lowercase terms extracted from the original request.
+    /// Lowercase terms extracted from the original request: the core terms plus
+    /// their transliteration variants.
     pub terms: Vec<String>,
+    /// Each core term followed by its transliteration variants; a word and its
+    /// transliterations count as one match when station text is ranked.
+    pub term_groups: Vec<Vec<String>>,
     /// Recognized catalog tags extracted from the request.
     pub tags: Vec<String>,
     /// Station-language hard filter only when the request explicitly names one language.
@@ -54,6 +61,7 @@ impl SearchQuery {
             prefer_station_name: !station_name_hint_queries.is_empty(),
             station_name_hint_queries,
             terms: intent.terms,
+            term_groups: intent.term_groups,
             tags: intent.tags,
             language: intent.language,
             country_code: intent.country_code,
@@ -115,7 +123,7 @@ pub enum StationHealth {
 pub struct RankedStation {
     /// The matching catalog record.
     pub station: Station,
-    /// Match score in the inclusive range from zero to one.
+    /// Reciprocal-rank fusion score in the inclusive range from zero to one.
     pub score: f64,
     /// Short explanation of the metadata that matched the request.
     pub reason: String,
@@ -127,6 +135,10 @@ pub struct RankedStation {
 #[async_trait]
 pub trait StationRepository {
     /// Searches the catalog using domain-normalized input and deterministic ordering rules.
+    ///
+    /// Results carry fused RRF scores in `[0, 1]`, contain only candidates at or
+    /// above [`MIN_RELEVANCE_SCORE`], and are ordered by score descending then
+    /// station ID ascending; `total_matches` counts every retained candidate.
     async fn search(
         &self,
         query: &SearchQuery,
@@ -213,6 +225,6 @@ pub struct SearchOutcome {
     pub query: SearchQuery,
     /// Ranked stations returned by the repository.
     pub stations: Vec<RankedStation>,
-    /// Total number of matching stations in the repository.
+    /// Number of candidates above the relevance threshold, before pagination.
     pub total: usize,
 }

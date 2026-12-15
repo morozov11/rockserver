@@ -79,7 +79,7 @@ fn text_and_private_search_logs_exclude_command_content() {
 }
 
 #[tokio::test]
-async fn equal_scores_are_ordered_by_station_id() {
+async fn transliterations_count_once_and_results_follow_the_fused_ranking() {
     let service = SearchService::new(Arc::new(
         InMemoryStationRepository::with_legacy_fixture_catalog(),
     ));
@@ -90,24 +90,25 @@ async fn equal_scores_are_ordered_by_station_id() {
         excluded_station_ids: BTreeSet::new(),
     };
 
-    let ids = service
-        .search(&query, &constraints)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|station| station.station.id)
-        .collect::<Vec<_>>();
+    let results = service.search(&query, &constraints).await.unwrap();
 
-    // "Радио Рок" scores higher because transliteration adds "рок"
-    // which substring-matches in its name, boosting its score.
+    // "rock" and its transliteration "рок" are one term group, so all three
+    // stations tie in the tags and text branches and fall back to station-ID
+    // order there; "Радио Рок" leads name similarity, which lifts it to second.
+    let ids: Vec<&str> = results
+        .iter()
+        .map(|station| station.station.id.as_str())
+        .collect();
     assert_eq!(
         ids,
         [
-            "station-rock-ru-001",
             "station-rock-001",
+            "station-rock-ru-001",
             "station-rock-002",
         ]
     );
+    assert!(results.iter().all(|station| station.score <= 1.0));
+    assert_eq!(results[0].total_matches, Some(3));
 }
 
 #[tokio::test]
@@ -173,6 +174,7 @@ impl QueryParser for RecordingParser {
         Ok(QueryIntent {
             action: SearchAction::Play,
             terms: vec!["rock".to_owned()],
+            term_groups: vec![vec!["rock".to_owned()]],
             tags: vec!["rock".to_owned()],
             language: Some("en".to_owned()),
             country_code: None,
@@ -262,8 +264,8 @@ async fn parser_and_embedding_failures_preserve_metadata_fallback() {
             .map(|station| station.station.id.as_str())
             .collect::<Vec<_>>(),
         [
-            "station-rock-ru-001",
             "station-rock-001",
+            "station-rock-ru-001",
             "station-rock-002",
         ]
     );
@@ -277,6 +279,7 @@ impl QueryParser for InvalidIntentParser {
         Ok(QueryIntent {
             action: SearchAction::Play,
             terms: vec!["jazz".to_owned()],
+            term_groups: vec![vec!["jazz".to_owned()]],
             tags: Vec::new(),
             language: Some("english".to_owned()),
             country_code: None,
@@ -353,6 +356,7 @@ async fn english_heavy_query_prefers_english_stations() {
         original: "english heavy".to_owned(),
         locale: "en-US".to_owned(),
         terms: vec!["english".to_owned(), "heavy".to_owned()],
+        term_groups: vec![vec!["english".to_owned()], vec!["heavy".to_owned()]],
         tags: vec!["heavy metal".to_owned()],
         language: Some("en".to_owned()),
         country_code: None,

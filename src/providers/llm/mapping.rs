@@ -54,10 +54,14 @@ pub fn map_intent_response(
 
     let raw_query = terms.join(" ");
     let core_term_count = terms.len();
+    // Raw terms stand alone until the deterministic validation groups their
+    // transliteration variants.
+    let term_groups = terms.iter().map(|term| vec![term.clone()]).collect();
 
     Ok(QueryIntent {
         action,
         terms,
+        term_groups,
         tags,
         language,
         country_code,

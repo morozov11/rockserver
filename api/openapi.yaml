@@ -1413,8 +1413,10 @@ paths:
                         codec: MP3
                         bitrate_kbps: 192
                         score: 0.94
-                        reason: Соответствует спокойному инструментальному джазу.
+                        reason: "RRF 0.940: tags #1, text #2."
                         health: healthy
+                    total: 42
+                    has_more: true
                 english:
                   summary: English request result
                   value:
@@ -1437,8 +1439,10 @@ paths:
                         codec: AAC
                         bitrate_kbps: 128
                         score: 0.91
-                        reason: Strong match for upbeat classic rock.
+                        reason: "RRF 0.910: tags #1, text #3."
                         health: healthy
+                    total: 57
+                    has_more: true
         "400":
           description: The request body is missing, is not JSON, or contains malformed JSON.
           content:
@@ -1570,7 +1574,7 @@ paths:
                   codec: MP3
                   bitrate_kbps: 192
                   score: 0.94
-                  reason: Matches calm instrumental jazz.
+                  reason: "RRF 0.940: tags #1, text #2."
                   health: healthy
                 stations:
                   - id: station-jazz-001
@@ -1583,7 +1587,7 @@ paths:
                     codec: MP3
                     bitrate_kbps: 192
                     score: 0.94
-                    reason: Matches calm instrumental jazz.
+                    reason: "RRF 0.940: tags #1, text #2."
                     health: healthy
         "400":
           description: The request body is missing, is not JSON, or contains malformed JSON.
@@ -3679,7 +3683,7 @@ components:
     SearchResponse:
       type: object
       additionalProperties: false
-      required: [request_id, normalized_query, stations]
+      required: [request_id, normalized_query, stations, total, has_more]
       properties:
         request_id:
           type: string
@@ -3690,6 +3694,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/StationResult"
+        total:
+          type: integer
+          minimum: 0
+          description: Stations at or above the server relevance threshold, before `limit` and `offset` and before the genre post-filter.
+        has_more:
+          type: boolean
+          description: Whether the request can return stations beyond this page.
     VoiceCommandRequest:
       type: object
       additionalProperties: false
@@ -4018,7 +4029,8 @@ components:
         score:
           type: number
           minimum: 0
-          description: Hybrid scores with a compatible embedding are in [0, 1]; metadata-only scores retain their original scale and can exceed 1.
+          maximum: 1
+          description: Relevance in [0, 1] from reciprocal rank fusion of the executed search branches (tags, text, name similarity, vector). 1.0 is the first result of every branch; stations below the server relevance threshold are not returned.
         reason:
           type: string
           minLength: 1

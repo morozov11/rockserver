@@ -76,6 +76,7 @@ impl LlmService for UnknownService {
         Ok(QueryIntent {
             action: crate::search::SearchAction::Play,
             terms: vec![],
+            term_groups: Vec::new(),
             tags: vec![],
             language: None,
             country_code: None,

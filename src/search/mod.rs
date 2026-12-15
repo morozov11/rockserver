@@ -28,5 +28,9 @@ pub use query::{
     DeterministicQueryParser, QueryIntent, QueryParser, QueryParserError, QueryParserInput,
     SearchAction, normalize_query, tokenize,
 };
-pub use ranking::{METADATA_WEIGHT, SEMANTIC_WEIGHT};
+pub use ranking::{
+    Branch, BranchRanks, BranchSet, MIN_TRIGRAM_TERM_LEN, ORDERED_NAME_BONUS, RRF_K,
+    RankedCandidate, SUBSTRING_WEIGHT, TRIGRAM_SIMILARITY_THRESHOLD, candidate_budget, compare,
+    contribution, paginate, rrf_expression,
+};
 pub use service::SearchService;

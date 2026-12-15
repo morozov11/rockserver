@@ -52,6 +52,23 @@ impl EmbeddingProvider for FailingEmbeddingProvider {
 async fn postgres_migrations_seed_search_and_readiness() {
     let database_url = env::var("TEST_DATABASE_URL")
         .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+    // The suite shares one disposable database and earlier modules truncate it,
+    // so this test owns its catalog state: a first connect ensures the schema,
+    // the truncate clears whatever ran before, and the second connect re-seeds
+    // the pinned shared catalog the seeded-search assertions below rely on.
+    PostgresStationRepository::connect(&database_url)
+        .await
+        .expect("migrations and seed must succeed")
+        .close()
+        .await;
+    let reset = PgPool::connect(&database_url)
+        .await
+        .expect("reset connection must succeed");
+    sqlx::query("TRUNCATE TABLE stations CASCADE")
+        .execute(&reset)
+        .await
+        .expect("reset disposable catalog");
+    reset.close().await;
     let repository = PostgresStationRepository::connect(&database_url)
         .await
         .expect("migrations and seed must succeed");
@@ -81,7 +98,12 @@ async fn postgres_migrations_seed_search_and_readiness() {
     assert!(
         rock_results
             .iter()
-            .any(|ranked| ranked.station.id == "rock-antenne")
+            .any(|ranked| ranked.station.tags.iter().any(|tag| tag == "rock")),
+        "seeded rock stations must rank for a rock query: {:?}",
+        rock_results
+            .iter()
+            .map(|ranked| (ranked.station.id.as_str(), ranked.score))
+            .collect::<Vec<_>>()
     );
 
     let limited_results = service
@@ -124,6 +146,7 @@ async fn postgres_migrations_seed_search_and_readiness() {
         original: "rock".to_owned(),
         locale: "en-US".to_owned(),
         terms: vec!["rock".to_owned()],
+        term_groups: vec![vec!["rock".to_owned()]],
         tags: Vec::new(),
         language: None,
         country_code: None,

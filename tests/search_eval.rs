@@ -31,6 +31,18 @@ mod e0_full_catalog;
 #[path = "search_eval/e0_semantic.rs"]
 mod e0_semantic;
 
+#[path = "search_eval/e9_threshold.rs"]
+mod e9_threshold;
+
+#[path = "search_eval/e9_what_if.rs"]
+mod e9_what_if;
+
+#[path = "search_eval/e9_diagnostics.rs"]
+mod e9_diagnostics;
+
+#[path = "search_eval/e9_explain.rs"]
+mod e9_explain;
+
 #[derive(Deserialize)]
 struct GoldenSet {
     catalog_version: String,

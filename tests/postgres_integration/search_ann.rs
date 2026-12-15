@@ -1,43 +1,55 @@
-//! PostgreSQL integration checks for versioned E5 ANN candidate retrieval.
+//! PostgreSQL integration checks for versioned E5 ANN candidate retrieval
+//! inside the fused search.
 
 use std::{collections::BTreeSet, env, sync::Arc};
 
 use async_trait::async_trait;
 use rockserver::persistence::{
     EMBEDDINGS_DIMENSION, EMBEDDINGS_MODEL, EMBEDDINGS_VERSION, EmbeddingVersionStore,
-    WrittenStationEmbedding,
+    PostgresStationRepository, WrittenStationEmbedding, station_fields_hash,
 };
-use rockserver::persistence::{PostgresStationRepository, station_fields_hash};
 use rockserver::search::{
-    DeterministicQueryParser, Embedding, EmbeddingProvenance, EmbeddingProvider,
-    EmbeddingProviderError, SearchAction, SearchConstraints, SearchQuery, SearchService,
-    StationRepository,
+    BranchRanks, DeterministicQueryParser, Embedding, EmbeddingProvenance, EmbeddingProvider,
+    EmbeddingProviderError, RankedCandidate, SearchAction, SearchConstraints, SearchQuery,
+    SearchService, StationRepository,
 };
 use sqlx::PgPool;
 
-/// An E5 nearest neighbour with no lexical overlap must enter final scoring.
+/// An E5 nearest neighbour with no lexical overlap is a vector-branch candidate
+/// of rank one; a vector vote alone stays below the relevance threshold (the
+/// pre-E9 service gate hid pure semantic hits the same way), and embeddings of
+/// another model or dimension never execute the vector branch.
 #[tokio::test]
 #[ignore = "requires an isolated disposable PostgreSQL TEST_DATABASE_URL"]
-async fn vector_only_station_is_retrieved_and_other_provenances_fall_back() {
+async fn vector_only_station_is_a_candidate_and_other_provenances_fall_back() {
     let (repository, mut store, pool) = setup().await;
     station(&pool, "ann-target", "Lunar Signal", "en", "US", "healthy").await;
     embed(&mut store, "ann-target", &[1.0, 0.0]).await;
     let query = query();
     let constraints = constraints(5, 0);
 
+    let vector = e5(1.0, 0.0);
     let semantic = repository
-        .search(&query, &constraints, Some(&e5(1.0, 0.0)))
+        .search_candidates(&query, &constraints, Some(&vector))
         .await
         .unwrap();
+    assert_eq!(semantic.len(), 1);
     assert_eq!(semantic[0].station.id, "ann-target");
-    assert_eq!(semantic[0].total_matches, Some(1));
+    assert_eq!(semantic[0].ranks.vector, Some(1));
+    // Text and name similarity execute without a match, so one vote of three.
+    assert_eq!(semantic[0].score, 1.0 / 3.0);
+    assert!(
+        repository
+            .search(&query, &constraints, Some(&vector))
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let service = SearchService::with_providers(
         Arc::new(repository.clone()),
         Arc::new(DeterministicQueryParser),
         Some(Arc::new(FixedE5)),
     );
-    // The unchanged 0.35 service gate hides pure semantic hits whose hybrid
-    // score cannot exceed the 0.30 semantic weight; SRCH-005 owns this.
     assert!(
         service
             .search(&query, &constraints)
@@ -47,19 +59,12 @@ async fn vector_only_station_is_retrieved_and_other_provenances_fall_back() {
     );
     assert!(
         repository
-            .search(&query, &constraints, None)
+            .search_candidates(&query, &constraints, None)
             .await
             .unwrap()
             .is_empty()
     );
     let other_model = Embedding::new("integration-model", "1", 3, vec![1.0, 0.0, 0.0]).unwrap();
-    assert!(
-        repository
-            .search(&query, &constraints, Some(&other_model))
-            .await
-            .unwrap()
-            .is_empty()
-    );
     let wrong_e5_dimension = Embedding::new(
         "intfloat/multilingual-e5-small",
         "v1",
@@ -67,13 +72,15 @@ async fn vector_only_station_is_retrieved_and_other_provenances_fall_back() {
         vec![1.0, 0.0, 0.0],
     )
     .unwrap();
-    assert!(
-        repository
-            .search(&query, &constraints, Some(&wrong_e5_dimension))
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    for unsupported in [&other_model, &wrong_e5_dimension] {
+        assert!(
+            repository
+                .search_candidates(&query, &constraints, Some(unsupported))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     station(
         &pool,
@@ -84,15 +91,13 @@ async fn vector_only_station_is_retrieved_and_other_provenances_fall_back() {
         "healthy",
     )
     .await;
-    let without_station_vector = repository
-        .search(&query, &constraints, Some(&e5(1.0, 0.0)))
+    // Without a station vector the lexical station leads the two text branches.
+    let with_vector = repository
+        .search_candidates(&query, &constraints, Some(&vector))
         .await
         .unwrap();
-    assert!(
-        without_station_vector
-            .iter()
-            .any(|row| row.station.id == "ann-lexical-only")
-    );
+    assert_eq!(with_vector[0].station.id, "ann-lexical-only");
+    assert_eq!(with_vector[0].ranks, ranks(None, Some(1), Some(1), None));
     let exact_query = SearchQuery {
         prefer_station_name: true,
         station_name_hint_queries: vec!["quartz music".to_owned()],
@@ -103,17 +108,20 @@ async fn vector_only_station_is_retrieved_and_other_provenances_fall_back() {
         .await
         .unwrap();
     assert_eq!(metadata_only[0].station.id, "ann-lexical-only");
-    assert!(
-        metadata_only[0].score > 1.0,
-        "metadata fallback retains its scale"
-    );
+    assert!((0.0..=1.0).contains(&metadata_only[0].score));
     embed(&mut store, "ann-lexical-only", &[1.0, 0.0]).await;
     let hybrid = repository
-        .search(&exact_query, &constraints, Some(&e5(1.0, 0.0)))
+        .search(&exact_query, &constraints, Some(&vector))
         .await
         .unwrap();
     assert_eq!(hybrid[0].station.id, "ann-lexical-only");
-    assert_eq!(hybrid[0].score, 1.0, "hybrid metadata must be bounded");
+    assert_eq!(
+        hybrid[0].reason, "RRF 1.000: text #1, name similarity #1, vector #1.",
+        "the lexical match with the nearest vector leads all three branches"
+    );
+    assert_eq!(hybrid[0].score, 1.0);
+    // "ann-target" follows with its vector vote alone, still below the threshold.
+    assert_eq!(hybrid.len(), 1);
 
     pool.close().await;
     repository.close().await;
@@ -131,7 +139,7 @@ async fn vector_candidates_keep_filters_pagination_and_hash_freshness() {
         ("ann-degraded", "en", "US", "degraded", 1.0, 0.0),
         ("ann-french", "fr", "FR", "healthy", 1.0, 0.0),
     ] {
-        station(&pool, id, "No Lexical Overlap", language, country, health).await;
+        station(&pool, id, "Quartz Overlap", language, country, health).await;
         embed(&mut store, id, &[x, y]).await;
     }
     let mut query = query();
@@ -150,8 +158,9 @@ async fn vector_candidates_keep_filters_pagination_and_hash_freshness() {
         .search(&query, &constraints(2, 0), Some(&vector))
         .await
         .unwrap();
-    // ann-a and ann-b share one vector: the station-id tie-break keeps pages
-    // identical across repeated runs instead of breathing with scan order.
+    // ann-a and ann-b share one vector and one name: the station-id tie-break
+    // keeps pages identical across repeated runs instead of breathing with scan
+    // order.
     assert_eq!(first[0].station.id, "ann-a");
     assert_eq!(second[0].station.id, "ann-b");
     assert_eq!(
@@ -173,6 +182,7 @@ async fn vector_candidates_keep_filters_pagination_and_hash_freshness() {
         "candidate selection must be deterministic on equal distances"
     );
     assert_eq!(first[0].total_matches, Some(2));
+    assert_eq!(first[0].score, 1.0);
 
     let excluded = SearchConstraints {
         excluded_station_ids: BTreeSet::from(["ann-a".to_owned()]),
@@ -188,12 +198,7 @@ async fn vector_candidates_keep_filters_pagination_and_hash_freshness() {
     // Simulate an import that changed fields: the stale vector must stop
     // matching even though the row still exists.
     let stale_name = "Renamed Overlap";
-    let stale_hash = station_fields_hash(
-        stale_name,
-        &[], // tags column default of the helper is an empty array
-        Some("en"),
-        Some("US"),
-    );
+    let stale_hash = station_fields_hash(stale_name, &[], Some("en"), Some("US"));
     sqlx::query("UPDATE stations SET name = $2, fields_hash = $3 WHERE id = $1")
         .bind("ann-a")
         .bind(stale_name)
@@ -218,7 +223,7 @@ async fn vector_candidates_keep_filters_pagination_and_hash_freshness() {
     repository.close().await;
 }
 
-/// The transaction-local iterative scan must fill 200 ANN slots after hard filters.
+/// The transaction-local iterative scan fills 200 ANN slots after hard filters.
 #[tokio::test]
 #[ignore = "requires an isolated disposable PostgreSQL TEST_DATABASE_URL"]
 async fn filtered_hnsw_scan_fills_its_candidate_budget() {
@@ -280,13 +285,20 @@ async fn filtered_hnsw_scan_fills_its_candidate_budget() {
         country_code: Some("US".to_owned()),
         ..query()
     };
-    let results = repository
-        .search(&query, &constraints(10, 0), Some(&e5(1.0, 0.0)))
+    let candidates: Vec<RankedCandidate> = repository
+        .search_candidates(&query, &constraints(10, 0), Some(&e5(1.0, 0.0)))
         .await
         .unwrap();
-    assert_eq!(results.len(), 10);
-    assert_eq!(results[0].total_matches, Some(200));
-    assert!(results.iter().all(|row| row.station.health
+    // About a third of the stations are French and half of the rest degraded:
+    // the scan must walk past them to fill the whole vector-branch budget.
+    assert_eq!(candidates.len(), 200);
+    let mut ranks: Vec<u32> = candidates
+        .iter()
+        .filter_map(|candidate| candidate.ranks.vector)
+        .collect();
+    ranks.sort_unstable();
+    assert_eq!(ranks, (1..=200).collect::<Vec<_>>());
+    assert!(candidates.iter().all(|row| row.station.health
         == rockserver::search::StationHealth::Healthy
         && row.station.language.as_deref() == Some("en")));
 
@@ -356,12 +368,27 @@ fn e5(x: f32, y: f32) -> Embedding {
     Embedding::new(EMBEDDINGS_MODEL, "v1", EMBEDDINGS_DIMENSION, values).unwrap()
 }
 
+fn ranks(
+    tags: Option<u32>,
+    text: Option<u32>,
+    trigram: Option<u32>,
+    vector: Option<u32>,
+) -> BranchRanks {
+    BranchRanks {
+        tags,
+        text,
+        trigram,
+        vector,
+    }
+}
+
 fn query() -> SearchQuery {
     SearchQuery {
         action: SearchAction::Play,
         original: "quartz".to_owned(),
         locale: "en-US".to_owned(),
         terms: vec!["quartz".to_owned()],
+        term_groups: vec![vec!["quartz".to_owned()]],
         tags: Vec::new(),
         language: None,
         country_code: None,

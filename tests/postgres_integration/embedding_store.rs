@@ -9,7 +9,7 @@ use rockserver::persistence::{
     station_fields_hash,
 };
 use rockserver::providers::embedder::{EmbedderService, fill_version};
-use rockserver::search::{SearchAction, SearchConstraints, SearchQuery, StationRepository};
+use rockserver::search::{SearchAction, SearchConstraints, SearchQuery};
 
 use crate::common::{
     FakeEmbedderService, OnePageProvider, disposable_url, embedding_store_setup, imported_station,
@@ -242,12 +242,15 @@ async fn staging_next_version_keeps_released_rows_intact() {
         .unwrap();
     assert_eq!(v2_count, 2);
 
-    // The search path of this build still answers from v1.
+    // The search path of this build still answers from v1: the vector branch
+    // ranks the stations by their v1 vectors (a vector vote alone stays below
+    // the relevance threshold, so the candidates are inspected before it).
     let query = SearchQuery {
         action: SearchAction::Play,
         original: "zzz stage probe".to_owned(),
         locale: "en-US".to_owned(),
         terms: vec!["zzzstageprobe".to_owned()],
+        term_groups: vec![vec!["zzzstageprobe".to_owned()]],
         tags: Vec::new(),
         language: None,
         country_code: None,
@@ -257,8 +260,8 @@ async fn staging_next_version_keeps_released_rows_intact() {
         station_name_hint_queries: Vec::new(),
     };
     let embedding = service.embed_query("anything").await.unwrap();
-    let results = repository
-        .search(
+    let candidates = repository
+        .search_candidates(
             &query,
             &SearchConstraints {
                 limit: 10,
@@ -269,7 +272,8 @@ async fn staging_next_version_keeps_released_rows_intact() {
         )
         .await
         .unwrap();
-    assert_eq!(results[0].station.id, "stage-alpha");
+    assert_eq!(candidates[0].station.id, "stage-alpha");
+    assert_eq!(candidates[0].ranks.vector, Some(1));
 
     pool.close().await;
     repository.close().await;
