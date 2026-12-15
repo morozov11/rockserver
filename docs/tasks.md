@@ -2,6 +2,15 @@
 
 # Task log
 
+## E9 release and production bring-up — 2026-12-15
+
+- Committed the stage as `cb2f491` («Fuse search ranking with reciprocal rank fusion and bound scores to [0,1] (E9)»; 44 files) and pushed to `master`; GitHub CI completed `success` (fmt/clippy/test).
+- Deployed through OPS-001-D from clean HEAD: local `rockserver:sha-cb2f491770f…` build, checksummed transfer, remote `docker load` + revision-label verification, migrations and catalog seed, worker `status=succeeded`, `readiness=passed`, image `sha256:ec0f8fcd…`, `yandex_keys=4`; release log `/home/rockserver/logs/deploy-cb2f491770fabb73b2a256e37403a4cc1aba629b.log` on the VPS.
+- Live verification through Caddy: readiness 200; en «rock» `total=84` with scores in `[0,1]` and RRF reasons (vector branch active, e.g. `RRF 0.873: tags #1, text #1, name similarity #1, vector #64`); ru «включи радио рок» → «Радио ROKS» (0.663), «Наше Радио Классик Рок» (0.643) — matches the accepted baseline order; negative «как испечь хлеб» → `total=0`; typo «Радио Шансн» → Radio Shanson (0.657) through the fuzzy branch.
+- No schema, env, or service changes; the E7 rollback image stays on the VPS.
+
+# Task log
+
 ## E9 unified RRF ranking — 2026-12-11
 
 - Goal/scope: roadmap stage E9, chosen variant «RRF in SQL» — one fusion for both repositories, score ∈ [0,1], branch ranks, threshold before paging, E0 before/after metrics.

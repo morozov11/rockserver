@@ -1,6 +1,14 @@
 # Project status
 
-Last updated: 2026-12-11
+Last updated: 2026-12-15
+
+## E9 released; unified RRF ranking live on production — 2026-12-15
+
+- Stage E9 was committed as `cb2f491` (CI green) and deployed through OPS-001-D (`readiness=passed`, image `sha256:ec0f8fcd…`, commit `cb2f491770f…`). No new services or environment keys were introduced: production keeps the existing `rock-embedder`, `rock-llm`, and `rock-stt` containers; only the rockserver image changed, and the release carried the same checksum-pinned catalog (16,825 stations) and database migrations unchanged.
+- Verified live through Caddy: `GET /health/ready` = 200. `POST /api/v1/search` «rock» (en) returns `total=84`, all scores within `[0,1]`, reasons in the RRF form, and the vector branch participating (e.g. `RRF 0.873: tags #1, text #1, name similarity #1, vector #64`). The ru spoken command «включи радио рок» returns «Радио ROKS» first (0.663) and «Наше Радио Классик Рок» second (0.643) — exactly the order and scores of the accepted baseline measurements; the negative «как испечь хлеб» answers `total=0`, and the typo «Радио Шансн» resolves through the fuzzy branch (top: Radio Shanson, 0.657).
+- Production now serves the accepted E9 quality (owner decision 2026-12-11): unified RRF (k=60) with the 0.35 relevance threshold, scores bounded to `(0,1]`, `total`/`has_more` pagination semantics unchanged from the client's point of view. The pre-E9 0.70/0.30 hybrid and its unbounded metadata scores are gone; the E0 baselines now guard the accepted numbers (`tests/search_eval/e0_semantic.rs`).
+- Rollback: the previous verified image `sha256:eda8e3ee…` (commit `89730a0`, E7) remains on the VPS; reverting is a single OPS-001-D deploy of that commit (no schema or env change is needed — migrations are unchanged).
+
 
 ## E9 accepted — unified RRF ranking is the reference — 2026-12-15
 
