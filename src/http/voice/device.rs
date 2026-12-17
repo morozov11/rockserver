@@ -151,6 +151,10 @@ fn voice_surface_admitted(manifest: &DeviceManifest) -> bool {
 }
 
 /// Orchestrates intent resolution, command routing, and terminal result polling for a device voice command.
+///
+/// Returns whether the terminal frame was a success event (device result or
+/// ranked result); the caller measures the `commit` → result latency only for
+/// that path.
 pub(super) async fn finish_device_voice(
     socket: &mut WebSocket,
     state: &AppState,
@@ -158,7 +162,7 @@ pub(super) async fn finish_device_voice(
     start: &ValidatedVoiceStreamStart,
     principal: DeviceControlPrincipal,
     transcript: String,
-) {
+) -> bool {
     // Devices are addressed by a spoken wake word that the recognizer often
     // glues to the command ("Роксерверрок"): strip it before classification
     // and ranking so the interpreter sees only the command itself.
@@ -175,7 +179,7 @@ pub(super) async fn finish_device_voice(
             json!({}),
         )
         .await;
-        return;
+        return false;
     }
     let voice_command = match tokio::time::timeout(
         DEFAULT_STREAM_OPERATION_TIMEOUT,
@@ -195,7 +199,7 @@ pub(super) async fn finish_device_voice(
                 json!({}),
             )
             .await;
-            return;
+            return false;
         }
     };
     let outcome = dispatch_device_command(
@@ -206,28 +210,29 @@ pub(super) async fn finish_device_voice(
         &command_text,
     )
     .await;
-    frame_device_outcome(socket, request_id, &transcript, outcome).await;
+    frame_device_outcome(socket, request_id, &transcript, outcome).await
 }
 
 /// Frames one device-command outcome as the terminal public voice WebSocket event.
+///
+/// Returns whether the terminal frame was a success event.
 async fn frame_device_outcome(
     socket: &mut WebSocket,
     request_id: &str,
     transcript: &str,
     outcome: DeviceVoiceOutcome,
-) {
+) -> bool {
     match outcome {
-        DeviceVoiceOutcome::Executed { status, intent } => {
-            let _ = send_stream_event(
-                socket,
-                &VoiceStreamServerEvent::DeviceResult {
-                    request_id: request_id.to_owned(),
-                    status,
-                    intent,
-                },
-            )
-            .await;
-        }
+        DeviceVoiceOutcome::Executed { status, intent } => send_stream_event(
+            socket,
+            &VoiceStreamServerEvent::DeviceResult {
+                request_id: request_id.to_owned(),
+                status,
+                intent,
+            },
+        )
+        .await
+        .is_ok(),
         DeviceVoiceOutcome::Search(outcome) => {
             let outcome = *outcome;
             let stations = outcome
@@ -237,7 +242,7 @@ async fn frame_device_outcome(
                 .collect::<Vec<_>>();
             tracing::info!(%request_id, stations = stations.len(), "voice transcript search completed");
             let selected_station = stations.first().cloned();
-            let _ = send_stream_event(
+            send_stream_event(
                 socket,
                 &VoiceStreamServerEvent::Result {
                     result: Box::new(VoiceStreamResultPayload {
@@ -250,10 +255,12 @@ async fn frame_device_outcome(
                     }),
                 },
             )
-            .await;
+            .await
+            .is_ok()
         }
         DeviceVoiceOutcome::Failed { code, message } => {
             let _ = send_stream_error(socket, request_id, code, message, json!({})).await;
+            false
         }
     }
 }

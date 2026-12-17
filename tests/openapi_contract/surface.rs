@@ -24,6 +24,7 @@ fn openapi_contract_is_parseable_and_has_required_surface() {
         "/api/v1/admin/session",
         "/api/v1/admin/devices",
         "/api/v1/admin/audit",
+        "/api/v1/admin/metrics",
         "/api/v1/admin/stations",
         "/api/v1/admin/icons/import",
         "/api/v1/admin/icons/import/{job_id}",
@@ -159,6 +160,7 @@ fn openapi_contract_is_parseable_and_has_required_surface() {
         "/api/v1/admin/session",
         "/api/v1/admin/devices",
         "/api/v1/admin/audit",
+        "/api/v1/admin/metrics",
         "/api/v1/admin/stations",
     ] {
         assert!(

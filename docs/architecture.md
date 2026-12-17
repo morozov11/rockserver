@@ -42,7 +42,11 @@ The operational routes remain outside the versioned public API:
 - `GET /health/live` reports that the process is running.
 - `GET /health/ready` returns 200/`ok` for the in-memory backend and checks `SELECT 1` for PostgreSQL, returning 503/`not_ready` if the database is unavailable.
 
-Liveness always returns the stable JSON model `{"status":"ok"}` and never depends on PostgreSQL. Request spans are produced by the HTTP tracing middleware and application events use structured JSON tracing. The listener defaults to `127.0.0.1:3000` and can be overridden with `ROCKSERVER_BIND_ADDR`.
+Liveness always returns the stable JSON model `{"status":"ok"}` and never depends on PostgreSQL. Request spans are produced by the HTTP tracing middleware and application events use structured JSON tracing; logs never contain request text, transcripts, or audio (guarded by `tests/logs_no_request_text_api.rs`). The listener defaults to `127.0.0.1:3000` and can be overridden with `ROCKSERVER_BIND_ADDR`.
+
+Process metrics (roadmap E10) live in the bounded `src/metrics/` registry: service calls, failures (by contract reason), latencies, and circuit-breaker rejections per neural service and operation; parser and embedding fallbacks; search stage and total latency histograms by language; recognition sources (service-reported provider/model/fallback, with client-claimed transcripts labeled as claims); embedding-table coverage gauges; per-endpoint search-timeout counters; the voice `commit`→result histogram; and rate-limit rejections. The export is a Prometheus text document at `GET /api/v1/admin/metrics` behind the administrator Bearer session plus a periodic snapshot in the log, so no new deployment service is required.
+
+Admission control is layered: process-wide anonymous budgets, then per-client limits on `POST /api/v1/search`, the voice WebSocket, and `POST /api/v1/voice/command` (E10). The per-client scope is the forwarded identity a trusted proxy reported, an authenticated principal, or the shared fail-closed `direct-peer` bucket — identity forwarded by direct peers is never trusted. Limits are environment-configurable with safe defaults (search 30/min, voice stream 4/min, voice command 8/min) and rejections answer `rate_limited` with `details.limit_scope=client` and `Retry-After`.
 
 ## Search and voice-command APIs
 
@@ -104,6 +108,6 @@ The standalone [service diagrams](service-diagrams.html) summarize the current, 
 - **Domain:** normalized queries, filters, station candidates, scoring, and stable ranking are present.
 - **Persistence:** PostgreSQL migrations, development seed, SQL search repository, pgvector embeddings with provenance, controlled embedding store, provider ownership, import-run history, import-only upsert store, startup backend selection, and in-memory fallback are present.
 - **Providers:** bounded Radio Browser import, replaceable query-parser/LLM/embedding traits, deterministic parser fallback, Yandex AI Studio structured intent parsing, an explicit development-only deterministic embedder, and gRPC clients of the neural embedding, LLM, and STT services are present outside inappropriate catalog boundaries; speech recognition itself lives in the STT service.
-- **Operations:** tracing, import and embedding backfill logs, process liveness, repository-aware readiness, configurable binding, pgvector-capable local Compose, Ctrl+C shutdown, and the preview-first staging account-cleanup binary are present; metrics, broader shutdown triggers, and stream probing remain planned.
+- **Operations:** tracing, import and embedding backfill logs, process liveness, repository-aware readiness, configurable binding, pgvector-capable local Compose, Ctrl+C shutdown, the preview-first staging account-cleanup binary, the bounded metrics registry with its admin-scrapable Prometheus export and log snapshots, and per-client admission limits on search and voice are present; broader shutdown triggers and stream probing remain planned.
 
 Dependencies should point inward toward domain concepts. HTTP, database, and provider-specific types must not leak into the core ranking model.

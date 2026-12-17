@@ -50,6 +50,11 @@ services:
       ROCKSERVER_STT_INFO_TIMEOUT_MS: ${ROCKSERVER_STT_INFO_TIMEOUT_MS:-}
       YANDEX_HOME_CLIENTID: ${YANDEX_HOME_CLIENTID:-}
       YANDEX_HOME_SECRET: ${YANDEX_HOME_SECRET:-}
+      # Per-client admission limits per minute (E10); safe defaults apply
+      # when unset (search 30, voice stream 4, voice command 8).
+      ROCKSERVER_SEARCH_CLIENT_LIMIT_PER_MINUTE: ${ROCKSERVER_SEARCH_CLIENT_LIMIT_PER_MINUTE:-}
+      ROCKSERVER_VOICE_STREAM_CLIENT_LIMIT_PER_MINUTE: ${ROCKSERVER_VOICE_STREAM_CLIENT_LIMIT_PER_MINUTE:-}
+      ROCKSERVER_VOICE_COMMAND_CLIENT_LIMIT_PER_MINUTE: ${ROCKSERVER_VOICE_COMMAND_CLIENT_LIMIT_PER_MINUTE:-}
       # gRPC embedding service (rock-llm-service). An empty address keeps the
       # intentional no-vectors mode; a token is required whenever set.
       ROCKSERVER_EMBEDDER_ADDR: ${ROCKSERVER_EMBEDDER_ADDR:-}

@@ -47,11 +47,13 @@ impl Default for ControlTiming {
     }
 }
 
-#[derive(Clone, Copy)]
-/// Per-endpoint anonymous request and burst limits.
-pub(crate) struct PublicLimit {
-    pub(crate) requests: usize,
-    pub(crate) burst: usize,
+/// Per-endpoint request and burst limits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PublicLimit {
+    /// Requests admitted per minute (refill rate of the anonymous voice buckets).
+    pub requests: usize,
+    /// Maximum requests admitted inside one minute window.
+    pub burst: usize,
 }
 
 #[derive(Clone)]
@@ -68,6 +70,8 @@ pub(crate) struct AppState {
     pub(crate) trusted_proxy_token: Option<String>,
     pub(crate) local_admin_origin: Option<String>,
     pub(crate) public_limits: Arc<Mutex<PublicLimitState>>,
+    /// Runtime-configurable per-client limits of the search and voice endpoints.
+    pub(crate) client_limits: ClientRateLimits,
     pub(crate) control_registry: ConnectionRegistry,
     /// Shared bounded command lifecycle router for live control sessions.
     pub(crate) control_commands: CommandRouter,
@@ -98,6 +102,9 @@ pub(crate) struct PublicLimitState {
     voice_requests: HashMap<&'static str, VoiceRateBucket>,
     /// Per-device buckets for authenticated device-facing endpoints, keyed `endpoint:device_id`.
     pub(crate) device_requests: HashMap<String, Vec<std::time::Instant>>,
+    /// Per-client buckets of the search and voice endpoints, keyed
+    /// `endpoint:client:{scope}` (E10).
+    pub(crate) client_requests: HashMap<String, Vec<std::time::Instant>>,
     pub(crate) active_voice: usize,
 }
 
@@ -267,6 +274,10 @@ impl AppState {
         constant_time_eq(token.as_bytes(), self.api_bearer_token.as_bytes())
     }
 }
+
+#[path = "state/client_limits.rs"]
+mod client_limits;
+pub use client_limits::ClientRateLimits;
 
 #[cfg(test)]
 #[path = "state/tests.rs"]

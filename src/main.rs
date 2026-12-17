@@ -18,6 +18,9 @@ use rockserver::{
 };
 use tokio::net::TcpListener;
 
+/// Minutes between two metrics snapshots logged for scraperless operators.
+const METRICS_LOG_INTERVAL_SECONDS: u64 = 60 * 30;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     // Local development may supply ignored environment variables; deployed processes use env only.
@@ -109,6 +112,49 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     ));
     language_intersection.refresh().await;
     tokio::spawn(Arc::clone(&language_intersection).run_polling());
+    // Periodic metrics snapshot in the log (E10): operators without a
+    // Prometheus scraper still see counters, gauges, and latency histograms.
+    tokio::spawn(async move {
+        let mut interval =
+            tokio::time::interval(std::time::Duration::from_secs(METRICS_LOG_INTERVAL_SECONDS));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            for row in rockserver::metrics::Registry::global().snapshot() {
+                let labels = row
+                    .labels
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                match row.value {
+                    rockserver::metrics::SnapshotValue::Counter(count) => {
+                        tracing::info!(metric = row.metric.name, labels = %labels, count, "metrics snapshot")
+                    }
+                    rockserver::metrics::SnapshotValue::Gauge(value) => {
+                        tracing::info!(metric = row.metric.name, labels = %labels, value, "metrics snapshot")
+                    }
+                    rockserver::metrics::SnapshotValue::Histogram {
+                        count,
+                        sum_ms,
+                        min_ms,
+                        max_ms,
+                        ..
+                    } => {
+                        tracing::info!(
+                            metric = row.metric.name,
+                            labels = %labels,
+                            count,
+                            sum_ms,
+                            min_ms,
+                            max_ms,
+                            "metrics snapshot"
+                        )
+                    }
+                }
+            }
+        }
+    });
 
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(address = %config.bind_addr, "RockServer listening");

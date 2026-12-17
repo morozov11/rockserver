@@ -16,5 +16,5 @@ pub use config::{
 };
 pub use error::{SttClientError, SttFailure};
 pub use language_source::SttLanguageSource;
-pub use proxy::{FinishOutcome, ProxyEvent, SttVoiceSession};
+pub use proxy::{FinishOutcome, ProxyEvent, RecognitionSource, SttVoiceSession};
 pub use traits::{ClientStream, ServerStream, SttService};

@@ -3,6 +3,7 @@
 use axum::extract::ws::WebSocket;
 use serde_json::json;
 
+use crate::metrics::{Registry, VOICE_SEARCH_TIMEOUTS};
 use crate::search::{QueryParserInput, SearchConstraints};
 
 use super::super::{
@@ -17,13 +18,16 @@ use super::protocol::{
 /// Resolves a final transcript into the ranked station list for one legacy
 /// station-search voice session (device sessions frame their outcome through
 /// [`super::device::dispatch_device_command`] instead).
+///
+/// Returns whether the terminal frame was a result (the caller measures the
+/// `commit` → result latency only for that path).
 pub(super) async fn finish_stream_search(
     socket: &mut WebSocket,
     state: &AppState,
     request_id: &str,
     start: &ValidatedVoiceStreamStart,
     transcript: String,
-) {
+) -> bool {
     tracing::info!(
         %request_id,
         locale = %start.locale,
@@ -55,13 +59,18 @@ pub(super) async fn finish_stream_search(
                 json!({}),
             )
             .await;
-            return;
+            return false;
         }
         Err(_) => {
             tracing::info!(
                 event = "search_timeout",
                 endpoint = "voice_stream",
                 "search timed out"
+            );
+            Registry::global().record_counter(
+                &VOICE_SEARCH_TIMEOUTS,
+                &[("endpoint", "voice_stream")],
+                1,
             );
             let _ = send_stream_error(
                 socket,
@@ -71,7 +80,7 @@ pub(super) async fn finish_stream_search(
                 json!({"timeout_ms": state.voice_command_timeout.as_millis()}),
             )
             .await;
-            return;
+            return false;
         }
     };
     let stations = outcome
@@ -81,7 +90,7 @@ pub(super) async fn finish_stream_search(
         .collect::<Vec<_>>();
     tracing::info!(%request_id, stations = stations.len(), "voice transcript search completed");
     let selected_station = stations.first().cloned();
-    let _ = send_stream_event(
+    send_stream_event(
         socket,
         &VoiceStreamServerEvent::Result {
             result: Box::new(VoiceStreamResultPayload {
@@ -94,5 +103,6 @@ pub(super) async fn finish_stream_search(
             }),
         },
     )
-    .await;
+    .await
+    .is_ok()
 }

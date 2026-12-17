@@ -148,6 +148,11 @@ async fn execute_station_search(
                 endpoint = "voice_device",
                 "search timed out"
             );
+            crate::metrics::Registry::global().record_counter(
+                &crate::metrics::VOICE_SEARCH_TIMEOUTS,
+                &[("endpoint", "voice_device")],
+                1,
+            );
             return DeviceVoiceOutcome::Failed {
                 code: VoiceStreamErrorCode::SearchTimeout,
                 message: "Voice command search timed out.",

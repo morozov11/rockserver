@@ -183,7 +183,10 @@ async fn api_v1_search_is_anonymous() {
 #[tokio::test]
 async fn anonymous_search_rejects_the_burst_before_work_is_started() {
     let app = rockserver::http::router();
-    for _ in 0..60 {
+    // The per-client layer (E10, default 30 per minute for the shared
+    // direct-peer scope) is the first to reject; the process-wide burst
+    // above it only matters for traffic spread across many clients.
+    for _ in 0..30 {
         let response = app
             .clone()
             .oneshot(
@@ -212,6 +215,71 @@ async fn anonymous_search_rejects_the_burst_before_work_is_started() {
         "rate_limited",
         "Request rate limit exceeded.",
     );
+}
+
+#[tokio::test]
+async fn per_client_search_limit_rejects_one_client_but_admits_another() {
+    use rockserver::http::{ClientRateLimits, PublicLimit, RouterBuilder};
+
+    let app = RouterBuilder::default()
+        .with_trusted_proxy_token("proxy-secret")
+        .with_client_rate_limits(ClientRateLimits {
+            search: PublicLimit {
+                requests: 2,
+                burst: 2,
+            },
+            voice_stream: PublicLimit {
+                requests: 4,
+                burst: 4,
+            },
+            voice_command: PublicLimit {
+                requests: 8,
+                burst: 8,
+            },
+        })
+        .build();
+    // One direct peer exhausts its own per-client bucket…
+    for _ in 0..2 {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/search")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"query":"jazz"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let rejected = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/search")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"query":"jazz"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
+    let body = response_body(rejected).await;
+    assert_eq!(body["code"], "rate_limited");
+    assert_eq!(body["details"]["limit_scope"], "client");
+
+    // …while a client identified by the trusted proxy keeps its own budget.
+    let admitted = app
+        .oneshot(
+            Request::post("/api/v1/search")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-rockserver-proxy", "proxy-secret")
+                .header("x-forwarded-for", "198.51.100.10")
+                .body(Body::from(r#"{"query":"jazz"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admitted.status(), StatusCode::OK);
 }
 
 async fn response_body(response: axum::response::Response) -> Value {

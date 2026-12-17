@@ -43,9 +43,37 @@ pub enum ProxyEvent {
         text: String,
         /// Whether the service considers this utterance complete.
         is_final: bool,
+        /// Recognition source the service attached to this transcript.
+        source: Option<RecognitionSource>,
     },
     /// The service rejected the session or the transport failed mid-stream.
     Failed(SttClientError),
+}
+
+/// Provider/model label the STT service attached to one transcript.
+///
+/// Bounded copies of the service-reported `Source` fields; the recognition
+/// origin is always the service (`stt_service`), unlike client-claimed
+/// transcripts of the JSON endpoint.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecognitionSource {
+    /// Provider identifier, for example `yandex_speechkit_v1`.
+    pub provider: String,
+    /// Model identifier the provider recognized with.
+    pub model: String,
+    /// Whether the service used its fallback provider.
+    pub fallback_used: bool,
+}
+
+/// Bounds and copies one service-reported source; `None` fields stay unreported.
+fn recognition_source(source: Option<crate::grpc::stt::v1::Source>) -> Option<RecognitionSource> {
+    let source = source?;
+    let bounded = |value: &str| -> String { value.chars().take(64).collect() };
+    Some(RecognitionSource {
+        provider: bounded(&source.provider),
+        model: bounded(&source.model),
+        fallback_used: source.fallback_used,
+    })
 }
 
 /// Terminal outcome of a committed session (`Commit` + half-close + await final).
@@ -70,6 +98,8 @@ pub struct SttVoiceSession {
     recognition_budget: Duration,
     /// The contract's single final, when it already arrived before `Commit`.
     final_transcript: Option<String>,
+    /// Recognition source the service attached to the final transcript.
+    final_source: Option<RecognitionSource>,
 }
 
 impl SttVoiceSession {
@@ -101,6 +131,7 @@ impl SttVoiceSession {
             forwarder: Some(forwarder),
             recognition_budget,
             final_transcript: None,
+            final_source: None,
         };
         match session.next_event().await {
             Some(ProxyEvent::Ready) => Ok(session),
@@ -133,16 +164,19 @@ impl SttVoiceSession {
 
     /// Waits for the next service event; `None` once the stream has ended.
     ///
-    /// A final transcript is remembered so a streaming provider's early final still
-    /// completes the session when the caller commits later.
+    /// A final transcript is remembered (with its recognition source) so a
+    /// streaming provider's early final still completes the session when the
+    /// caller commits later.
     pub async fn next_event(&mut self) -> Option<ProxyEvent> {
         let event = self.events.recv().await;
         if let Some(ProxyEvent::Transcript {
             text,
             is_final: true,
+            source,
         }) = &event
         {
             self.final_transcript = Some(text.clone());
+            self.final_source = source.clone();
         }
         event
     }
@@ -186,7 +220,11 @@ impl SttVoiceSession {
         let mut updates = Vec::new();
         loop {
             match self.next_event().await {
-                Some(ProxyEvent::Transcript { text, is_final }) => {
+                Some(ProxyEvent::Transcript {
+                    text,
+                    is_final,
+                    source: _,
+                }) => {
                     updates.push(TranscriptUpdate {
                         transcript: text,
                         is_final,
@@ -204,6 +242,13 @@ impl SttVoiceSession {
                 }
             }
         }
+    }
+
+    /// Recognition source the service attached to the final transcript of this
+    /// session; `None` until a final arrived or when the service did not report
+    /// one. Read after [`Self::finish`] returned `Completed`.
+    pub fn last_final_source(&self) -> Option<RecognitionSource> {
+        self.final_source.clone()
     }
 
     /// Cancels the session without a final: a best-effort `Cancel` event, then an
@@ -282,6 +327,7 @@ async fn forward_server_events(mut stream: ServerStream, events: mpsc::Sender<Pr
             }) => ProxyEvent::Transcript {
                 text: transcript.text,
                 is_final: transcript.is_final,
+                source: recognition_source(transcript.source),
             },
             Ok(ServerEvent {
                 event: Some(ServerEventKind::Error(error)),

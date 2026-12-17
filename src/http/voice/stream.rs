@@ -7,7 +7,8 @@ use serde_json::json;
 use crate::{
     device_control_auth::DeviceControlPrincipal,
     languages::resolve_communication_language,
-    providers::stt::{FinishOutcome, ProxyEvent, SttVoiceSession},
+    metrics::{RECOGNITION_SOURCES, Registry, VOICE_COMMIT_TO_RESULT},
+    providers::stt::{FinishOutcome, ProxyEvent, RecognitionSource, SttVoiceSession},
 };
 
 use super::super::{state::AppState, transport::with_request_id};
@@ -139,7 +140,7 @@ async fn run_voice_stream(
         DEFAULT_STREAM_OPERATION_TIMEOUT,
         SttVoiceSession::start(
             stt_service,
-            session_language,
+            session_language.clone(),
             start.sample_rate_hz,
             STT_RECOGNITION_BUDGET,
         ),
@@ -188,6 +189,7 @@ async fn run_voice_stream(
     let mut audio_bytes = 0usize;
     let mut last_final_transcript = None;
     let mut final_sent = false;
+    let mut recognition_recorded = false;
     while started_at.elapsed() < STREAM_WALL_TIMEOUT {
         tokio::select! {
             message = tokio::time::timeout_at(idle_deadline, socket.recv()) => {
@@ -256,6 +258,7 @@ async fn run_voice_stream(
                         return;
                     }
                     Ok(Message::Text(text)) if is_commit_event(&text) => {
+                        let commit_started_at = tokio::time::Instant::now();
                         let updates = match tokio::time::timeout(
                             DEFAULT_STREAM_OPERATION_TIMEOUT,
                             session.finish(),
@@ -305,7 +308,10 @@ async fn run_voice_stream(
                             .await;
                             return;
                         };
-                        if let Some(principal) = principal {
+                        if !recognition_recorded {
+                            record_recognition_source(session.last_final_source());
+                        }
+                        let result_sent = if let Some(principal) = principal {
                             finish_device_voice(
                                 &mut socket,
                                 &state,
@@ -314,10 +320,19 @@ async fn run_voice_stream(
                                 principal,
                                 transcript,
                             )
-                            .await;
+                            .await
                         } else {
-                            finish_stream_search(&mut socket, &state, &request_id, &start, transcript)
-                                .await;
+                            finish_stream_search(
+                                &mut socket, &state, &request_id, &start, transcript,
+                            )
+                            .await
+                        };
+                        if result_sent {
+                            Registry::global().observe_milliseconds(
+                                &VOICE_COMMIT_TO_RESULT,
+                                &[("language", session_language.as_str())],
+                                commit_started_at.elapsed().as_secs_f64() * 1000.0,
+                            );
                         }
                         return;
                     }
@@ -342,9 +357,15 @@ async fn run_voice_stream(
                 }
             }
             event = session.next_event() => match event {
-                Some(ProxyEvent::Transcript { text, is_final }) => {
+                Some(ProxyEvent::Transcript { text, is_final, source }) => {
                     if is_final {
                         final_sent = true;
+                        if !recognition_recorded {
+                            // An early streaming final is counted once here; the
+                            // commit branch skips the duplicate record below.
+                            record_recognition_source(source);
+                            recognition_recorded = true;
+                        }
                         if !text.trim().is_empty() {
                             last_final_transcript = Some(text.trim().to_owned());
                         }
@@ -391,4 +412,25 @@ async fn run_voice_stream(
         json!({"timeout_ms": STREAM_WALL_TIMEOUT.as_millis()}),
     )
     .await;
+}
+
+/// Records the recognition-source metric of one final transcript.
+///
+/// The origin is always the STT service for WebSocket sessions; a missing
+/// service label stays visible as `unreported` instead of vanishing silently.
+fn record_recognition_source(source: Option<RecognitionSource>) {
+    let (provider, model, fallback_used) = match source {
+        Some(source) => (source.provider, source.model, source.fallback_used),
+        None => ("unreported".to_owned(), "unreported".to_owned(), false),
+    };
+    Registry::global().record_counter(
+        &RECOGNITION_SOURCES,
+        &[
+            ("origin", "stt_service"),
+            ("provider", provider.as_str()),
+            ("model", model.as_str()),
+            ("fallback", if fallback_used { "true" } else { "false" }),
+        ],
+        1,
+    );
 }

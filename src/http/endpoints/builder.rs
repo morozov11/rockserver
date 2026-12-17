@@ -32,7 +32,7 @@ use crate::{
 use super::{
     DEFAULT_VOICE_COMMAND_TIMEOUT, TEST_API_BEARER_TOKEN, local_admin_origin_from_env,
     routes::build_router,
-    state::{AppState, ControlTiming, PublicLimitState},
+    state::{AppState, ClientRateLimits, ControlTiming, PublicLimitState},
     station_icon_import_from_env, station_resolving_command_router,
 };
 
@@ -63,6 +63,7 @@ pub struct RouterBuilder {
     language_intersection: Option<Arc<crate::languages::LanguageIntersectionService>>,
     control_timing: ControlTiming,
     relay: super::relay::RelayState,
+    client_limits: Option<ClientRateLimits>,
 }
 
 impl Default for RouterBuilder {
@@ -90,6 +91,7 @@ impl Default for RouterBuilder {
             language_intersection: None,
             control_timing: ControlTiming::default(),
             relay: super::relay::RelayState::default(),
+            client_limits: None,
         }
     }
 }
@@ -186,6 +188,12 @@ impl RouterBuilder {
     /// Overrides the loopback origin accepted by administrator routes.
     pub fn with_local_admin_origin(mut self, origin: Option<String>) -> Self {
         self.local_admin_origin = origin;
+        self
+    }
+
+    /// Overrides the per-client rate limits of the search and voice endpoints.
+    pub fn with_client_rate_limits(mut self, limits: ClientRateLimits) -> Self {
+        self.client_limits = Some(limits);
         self
     }
 
@@ -302,6 +310,9 @@ impl RouterBuilder {
             trusted_proxy_token: self.trusted_proxy_token,
             local_admin_origin: self.local_admin_origin,
             public_limits,
+            client_limits: self
+                .client_limits
+                .unwrap_or_else(ClientRateLimits::from_env),
             control_registry: self.control_registry,
             control_commands,
             control_state_hub: self.control_state_hub,

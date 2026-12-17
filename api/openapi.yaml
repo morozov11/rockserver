@@ -343,6 +343,25 @@ paths:
         "200": { description: Secret-free event time, action and outcome page. }
         "401": { description: Bearer session is absent, expired, revoked, malformed, or invalid. }
         "503": { description: Administrator persistence is unavailable. }
+  /api/v1/admin/metrics:
+    get:
+      operationId: exportAdminMetrics
+      summary: Export the process metrics registry in the Prometheus text format
+      description: >
+        Counters, gauges, and latency histograms of the neural services, search
+        stages, recognition sources, and admission control. Aggregated values
+        only; no request text is ever present. The body is a Prometheus
+        text-exposition document (content type text/plain; version=0.0.4).
+      security: [{ AdminBearer: [] }]
+      responses:
+        "200":
+          description: The current metrics snapshot in the Prometheus text format.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "401": { description: Bearer session is absent, expired, revoked, malformed, or invalid. }
+        "503": { description: Administrator persistence is unavailable. }
   /api/v1/auth/passkeys/registration/options:
     post:
       operationId: startPasskeyRegistration
@@ -1474,7 +1493,7 @@ paths:
                 details:
                   query: must not be empty
         "429":
-          description: The caller has exceeded the request rate limit.
+          description: The process-wide or the per-client request rate limit was exceeded (`details.limit_scope` is `direct_peer` or `client`).
           headers:
             Retry-After:
               description: Seconds until another request should be attempted.

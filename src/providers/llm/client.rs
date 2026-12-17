@@ -14,6 +14,9 @@ use crate::grpc::llm::v1::{
     llm_client::LlmClient as GrpcLlmClient,
 };
 use crate::languages::extract_base_language;
+use crate::metrics::{
+    Registry, SERVICE_BREAKER_REJECTED, SERVICE_CALLS, SERVICE_FAILURES, SERVICE_LATENCY,
+};
 use crate::search::taxonomy::GenreTaxonomy;
 use crate::search::{CircuitBreaker, CircuitBreakerPolicy, QueryIntent};
 use crate::voice::VoiceCommand;
@@ -31,11 +34,22 @@ pub struct LlmClient {
     inner: GrpcLlmClient<Channel>,
     config: LlmConfig,
     breaker: CircuitBreaker,
+    metrics: std::sync::Arc<Registry>,
 }
 
 impl LlmClient {
     /// Creates the client without connecting immediately; calls dial on first use.
+    ///
+    /// Metrics are recorded into the process-wide registry.
     pub fn lazy(config: LlmConfig) -> Result<Self, LlmClientError> {
+        Self::lazy_with_metrics(config, Registry::global())
+    }
+
+    /// Creates the client with an explicit metrics registry (tests, tools).
+    pub fn lazy_with_metrics(
+        config: LlmConfig,
+        metrics: std::sync::Arc<Registry>,
+    ) -> Result<Self, LlmClientError> {
         let endpoint_uri = format!("http://{}", config.address());
         let endpoint = Endpoint::from_shared(endpoint_uri)
             .map_err(|_| LlmClientError::safe("LLM service address is invalid"))?;
@@ -43,6 +57,7 @@ impl LlmClient {
             inner: GrpcLlmClient::new(endpoint.connect_lazy()),
             breaker: CircuitBreaker::with_policy(CircuitBreakerPolicy::service_contract()),
             config,
+            metrics,
         })
     }
 
@@ -64,26 +79,52 @@ impl LlmClient {
         request
     }
 
-    /// Runs one guarded call through the shared circuit breaker.
+    /// Runs one guarded call through the shared circuit breaker and records
+    /// the operation's call, failure, latency, and breaker-rejection metrics.
     async fn guarded<T>(
         &self,
-        context: &str,
+        operation: &'static str,
         call: impl std::future::Future<Output = Result<T, tonic::Status>>,
     ) -> Result<T, LlmClientError> {
-        let permit = self
-            .breaker
-            .admit(Instant::now())
-            .ok_or_else(|| LlmClientError::transient("LLM service circuit breaker is open"))?;
+        let labels: &[(&'static str, &str)] = &[("service", "llm"), ("operation", operation)];
+        let Some(permit) = self.breaker.admit(Instant::now()) else {
+            self.metrics
+                .record_counter(&SERVICE_BREAKER_REJECTED, labels, 1);
+            return Err(LlmClientError::transient(
+                "LLM service circuit breaker is open",
+            ));
+        };
+        let started = Instant::now();
         let outcome = call.await;
+        self.metrics.observe_milliseconds(
+            &SERVICE_LATENCY,
+            labels,
+            started.elapsed().as_secs_f64() * 1000.0,
+        );
         match outcome {
             Ok(value) => {
                 permit.finish(false, Instant::now());
+                self.metrics.record_counter(&SERVICE_CALLS, labels, 1);
                 Ok(value)
             }
             Err(status) => {
                 let failure = classify(&status);
                 permit.finish(failure.is_transient(), Instant::now());
-                let error = LlmClientError::from_status(context, &status);
+                let error = LlmClientError::from_status(operation, &status);
+                let reason = error.reason().map(str::to_owned).unwrap_or_else(|| {
+                    error
+                        .code()
+                        .map_or_else(|| "unclassified".to_owned(), |code| format!("{code:?}"))
+                });
+                self.metrics.record_counter(
+                    &SERVICE_FAILURES,
+                    &[
+                        ("service", "llm"),
+                        ("operation", operation),
+                        ("reason", &reason),
+                    ],
+                    1,
+                );
                 Err(error)
             }
         }
@@ -113,7 +154,7 @@ impl LlmService for LlmClient {
         );
 
         let res1 = self
-            .guarded("llm service parse_intent", async {
+            .guarded("parse_intent", async {
                 self.inner.clone().parse_intent(req1).await
             })
             .await;
@@ -140,7 +181,7 @@ impl LlmService for LlmClient {
                         remaining,
                     );
                     let res2 = self
-                        .guarded("llm service parse_intent retry", async {
+                        .guarded("parse_intent", async {
                             self.inner.clone().parse_intent(req2).await
                         })
                         .await?;
@@ -170,7 +211,7 @@ impl LlmService for LlmClient {
         );
 
         let response = self
-            .guarded("llm service parse_command", async {
+            .guarded("parse_command", async {
                 self.inner.clone().parse_command(req).await
             })
             .await?;
@@ -181,7 +222,7 @@ impl LlmService for LlmClient {
     async fn languages(&self) -> Result<Vec<String>, LlmClientError> {
         let req = self.request(LanguagesRequest {}, self.config.info_timeout());
         let response = self
-            .guarded("llm service languages", async {
+            .guarded("languages", async {
                 self.inner.clone().languages(req).await
             })
             .await?;

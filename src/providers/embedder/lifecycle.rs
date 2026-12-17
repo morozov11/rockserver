@@ -148,6 +148,20 @@ where
             covered,
             "embedding table coverage after lifecycle fill"
         );
+        // Coverage gauges of the versioned table (audit 12): the share of
+        // active stations with a fresh vector is exportable without SQL.
+        let registry = crate::metrics::Registry::global();
+        let version_label = EMBEDDINGS_VERSION.to_string();
+        registry.set_gauge(
+            &crate::metrics::EMBEDDING_TABLE_ACTIVE_STATIONS,
+            &[("version", version_label.as_str())],
+            active as f64,
+        );
+        registry.set_gauge(
+            &crate::metrics::EMBEDDING_TABLE_COVERED_STATIONS,
+            &[("version", version_label.as_str())],
+            covered as f64,
+        );
         Ok(stats)
     }
 

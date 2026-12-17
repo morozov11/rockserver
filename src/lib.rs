@@ -34,6 +34,8 @@ pub mod ha_bridge;
 pub mod http;
 /// Language definition modules and communication language resolution.
 pub mod languages;
+/// Bounded process-local metrics registry and its export.
+pub mod metrics;
 /// Deterministic prebuilt SQLite export for RockMobile's extended offline catalog.
 pub mod mobile_export;
 /// Persistent station-catalog backends and startup selection.

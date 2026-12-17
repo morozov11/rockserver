@@ -66,11 +66,22 @@ pub struct EmbedderClient {
     config: EmbedderConfig,
     breaker: CircuitBreaker,
     provenance: RwLock<Option<EmbeddingProvenance>>,
+    metrics: std::sync::Arc<crate::metrics::Registry>,
 }
 
 impl EmbedderClient {
     /// Creates the client without connecting; calls dial on first use.
+    ///
+    /// Metrics are recorded into the process-wide registry.
     pub fn lazy(config: EmbedderConfig) -> Result<Self, EmbeddingProviderError> {
+        Self::lazy_with_metrics(config, crate::metrics::Registry::global())
+    }
+
+    /// Creates the client with an explicit metrics registry (tests, tools).
+    pub fn lazy_with_metrics(
+        config: EmbedderConfig,
+        metrics: std::sync::Arc<crate::metrics::Registry>,
+    ) -> Result<Self, EmbeddingProviderError> {
         let endpoint_uri = format!("http://{}", config.address());
         let endpoint = Endpoint::from_shared(endpoint_uri)
             .map_err(|_| EmbeddingProviderError::safe("embedding service address is invalid"))?;
@@ -79,6 +90,7 @@ impl EmbedderClient {
             breaker: CircuitBreaker::with_policy(CircuitBreakerPolicy::service_contract()),
             provenance: RwLock::new(None),
             config,
+            metrics,
         })
     }
 
@@ -95,22 +107,59 @@ impl EmbedderClient {
         request
     }
 
-    /// Runs one guarded call through the shared breaker.
+    /// Runs one guarded call through the shared breaker and records the
+    /// operation's call, failure, latency, and breaker-rejection metrics.
     async fn guarded<T>(
         &self,
-        context: &str,
+        operation: &'static str,
         call: impl std::future::Future<Output = Result<T, tonic::Status>>,
     ) -> Result<T, EmbeddingProviderError> {
-        let permit = self.breaker.admit(Instant::now()).ok_or_else(|| {
-            EmbeddingProviderError::safe("embedding service circuit breaker is open")
-        })?;
+        use crate::metrics::{
+            SERVICE_BREAKER_REJECTED, SERVICE_CALLS, SERVICE_FAILURES, SERVICE_LATENCY,
+        };
+        let labels: &[(&'static str, &str)] = &[("service", "embedder"), ("operation", operation)];
+        let Some(permit) = self.breaker.admit(Instant::now()) else {
+            self.metrics
+                .record_counter(&SERVICE_BREAKER_REJECTED, labels, 1);
+            return Err(EmbeddingProviderError::safe(
+                "embedding service circuit breaker is open",
+            ));
+        };
+        let started = Instant::now();
         let outcome: CallResult<T> = match call.await {
             Ok(value) => Ok(value),
-            Err(status) => Err(CallFailure::from_status(context, &status)),
+            Err(status) => Err(CallFailure::from_status(operation, &status)),
         };
+        self.metrics.observe_milliseconds(
+            &SERVICE_LATENCY,
+            labels,
+            started.elapsed().as_secs_f64() * 1000.0,
+        );
         let transient = matches!(&outcome, Err(failure) if failure.kind.is_transient());
         permit.finish(transient, Instant::now());
-        outcome.map_err(|failure| failure.error)
+        match outcome {
+            Ok(value) => {
+                self.metrics.record_counter(&SERVICE_CALLS, labels, 1);
+                Ok(value)
+            }
+            Err(failure) => {
+                let reason = if failure.kind.is_transient() {
+                    "transient"
+                } else {
+                    "refused"
+                };
+                self.metrics.record_counter(
+                    &SERVICE_FAILURES,
+                    &[
+                        ("service", "embedder"),
+                        ("operation", operation),
+                        ("reason", reason),
+                    ],
+                    1,
+                );
+                Err(failure.error)
+            }
+        }
     }
 
     fn remember_provenance(&self, provenance: &EmbeddingProvenance) {
@@ -127,9 +176,7 @@ impl EmbedderService for EmbedderClient {
     async fn info(&self) -> Result<EmbeddingProvenance, EmbeddingProviderError> {
         let request = self.request(InfoRequest {}, self.config.info_timeout());
         let response = self
-            .guarded("embedding service info", async {
-                self.inner.clone().info(request).await
-            })
+            .guarded("info", async { self.inner.clone().info(request).await })
             .await?;
         match verify_info(response.into_inner()) {
             Ok(provenance) => {
@@ -156,7 +203,7 @@ impl EmbedderService for EmbedderClient {
             self.config.query_timeout(),
         );
         let response = self
-            .guarded("embedding service query", async {
+            .guarded("embed_query", async {
                 self.inner.clone().embed_query(request).await
             })
             .await?;
@@ -203,7 +250,7 @@ impl EmbedderService for EmbedderClient {
             self.config.batch_timeout(),
         );
         let response = self
-            .guarded("embedding service batch", async {
+            .guarded("embed_stations", async {
                 self.inner.clone().embed_stations(request).await
             })
             .await?;

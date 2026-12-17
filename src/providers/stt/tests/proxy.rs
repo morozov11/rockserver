@@ -350,13 +350,15 @@ async fn proxy_early_final_completes_on_commit_without_a_second_final() {
     session.push_audio(&[0u8; 32]).await.unwrap();
     // A streaming provider finalizes by itself while the client is still recording.
     let early = session.next_event().await;
-    assert_eq!(
-        early,
-        Some(ProxyEvent::Transcript {
-            text: "calm jazz".to_owned(),
-            is_final: true,
-        })
-    );
+    let ProxyEvent::Transcript {
+        text,
+        is_final: true,
+        source: None,
+    } = early.expect("the early final arrives")
+    else {
+        panic!("expected a final transcript event");
+    };
+    assert_eq!(text, "calm jazz");
 
     // Committing later must not wait for a final the contract will never repeat.
     let finished = tokio::time::timeout(Duration::from_millis(500), session.finish()).await;

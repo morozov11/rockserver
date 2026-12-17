@@ -18,7 +18,7 @@ use super::{
     state::{AppState, PublicLimit},
     transport::{
         NormalizedQueryDto, SearchResponseDto, StationResultDto, error_response,
-        parse_json_request, request_id, with_request_id,
+        parse_json_request, request_id, request_rate_limit_scope, with_request_id,
     },
 };
 
@@ -141,6 +141,10 @@ pub(super) fn is_valid_locale(locale: &str) -> bool {
 }
 
 /// Serves the anonymous station-search operation with its own ten-second deadline.
+///
+/// Two admission layers apply: the process-wide anonymous budget and the
+/// per-client budget (E10). The per-client scope is the forwarded identity of
+/// a trusted proxy only; direct peers share the fail-closed `direct-peer` scope.
 pub(super) async fn public_search(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -148,6 +152,15 @@ pub(super) async fn public_search(
 ) -> Response {
     let request_id = request_id(&headers);
     if let Err(response) = state.public_request_allowed("search", SEARCH_LIMIT, &request_id) {
+        return *response;
+    }
+    let client_scope = request_rate_limit_scope(&headers, state.trusted_proxy_token.as_deref());
+    if let Err(response) = state.client_request_allowed(
+        "search",
+        &client_scope,
+        state.client_limits.search,
+        &request_id,
+    ) {
         return *response;
     }
     search_impl(state, headers, body, request_id, 20).await
@@ -219,6 +232,11 @@ async fn search_impl(
                 event = "search_timeout",
                 endpoint = "search",
                 "search timed out"
+            );
+            crate::metrics::Registry::global().record_counter(
+                &crate::metrics::VOICE_SEARCH_TIMEOUTS,
+                &[("endpoint", "search")],
+                1,
             );
             return error_response(
                 StatusCode::GATEWAY_TIMEOUT,

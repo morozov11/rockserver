@@ -15,6 +15,10 @@ use super::{
     },
     taxonomy::{GenreTaxonomy, GenreTaxonomySource, TaxonomyCache},
 };
+use crate::metrics::{
+    EMBEDDING_FALLBACKS, PARSER_FALLBACKS, Registry, SEARCH_OUTCOMES, SEARCH_STAGE_LATENCY,
+    SEARCH_TOTAL_LATENCY, language_label,
+};
 
 /// Search orchestration with deterministic parser and metadata fallbacks.
 #[derive(Clone)]
@@ -23,6 +27,7 @@ pub struct SearchService {
     query_parser: Arc<dyn QueryParser>,
     embedding_provider: Option<Arc<dyn EmbeddingProvider>>,
     taxonomy_cache: Arc<TaxonomyCache>,
+    metrics: Arc<Registry>,
 }
 
 impl SearchService {
@@ -33,6 +38,7 @@ impl SearchService {
             query_parser: Arc::new(DeterministicQueryParser),
             embedding_provider: None,
             taxonomy_cache: Arc::new(TaxonomyCache::from_env(None)),
+            metrics: Registry::global(),
         }
     }
 
@@ -49,7 +55,14 @@ impl SearchService {
             query_parser,
             embedding_provider,
             taxonomy_cache: Arc::new(TaxonomyCache::from_env(None)),
+            metrics: Registry::global(),
         }
+    }
+
+    /// Replaces the metrics registry (isolated tests and tools).
+    pub fn with_metrics(mut self, metrics: Arc<Registry>) -> Self {
+        self.metrics = metrics;
+        self
     }
 
     /// Uses a live controlled genre vocabulary for parsing, validation, and fallback.
@@ -143,6 +156,14 @@ impl SearchService {
             .repository
             .search(query, constraints, embedding)
             .await?;
+        self.metrics.observe_milliseconds(
+            &SEARCH_STAGE_LATENCY,
+            &[
+                ("language", &language_label(&query.locale)),
+                ("stage", "repository"),
+            ],
+            repository_started_at.elapsed().as_secs_f64() * 1000.0,
+        );
         tracing::debug!(
             embedding_elapsed_ms,
             repository_elapsed_ms = repository_started_at.elapsed().as_millis(),
@@ -200,6 +221,7 @@ impl SearchService {
         constraints: &SearchConstraints,
     ) -> Result<SearchOutcome, RepositoryError> {
         let started_at = Instant::now();
+        let language = language_label(&input.locale);
         let taxonomy = self.taxonomy().await;
         let parser_started_at = Instant::now();
         // Query parsing (which may call external LLM) and local text embedding generation
@@ -214,6 +236,16 @@ impl SearchService {
             },
         );
         let parser_elapsed_ms = parser_started_at.elapsed().as_millis();
+        self.metrics.observe_milliseconds(
+            &SEARCH_STAGE_LATENCY,
+            &[("language", &language), ("stage", "parse")],
+            parser_elapsed_ms as f64,
+        );
+        self.metrics.observe_milliseconds(
+            &SEARCH_STAGE_LATENCY,
+            &[("language", &language), ("stage", "embed")],
+            embedding_elapsed_ms as f64,
+        );
 
         let mut parser_fallback = "none";
         let intent = match parse_result
@@ -285,13 +317,38 @@ impl SearchService {
                 &taxonomy,
             )
             .await;
+        if parser_fallback != "none" {
+            self.metrics.record_counter(
+                &PARSER_FALLBACKS,
+                &[("language", &language), ("reason", parser_fallback)],
+                1,
+            );
+        }
+        if embedding_failed {
+            self.metrics
+                .record_counter(&EMBEDDING_FALLBACKS, &[("language", &language)], 1);
+        }
+        let outcome = if stations.is_ok() {
+            "ok"
+        } else {
+            "repository_error"
+        };
+        self.metrics.record_counter(
+            &SEARCH_OUTCOMES,
+            &[("language", &language), ("outcome", outcome)],
+            1,
+        );
+        self.metrics.observe_milliseconds(
+            &SEARCH_TOTAL_LATENCY,
+            &[
+                ("language", &language),
+                ("mode", if vector_branch { "vector" } else { "metadata" }),
+            ],
+            started_at.elapsed().as_secs_f64() * 1000.0,
+        );
         tracing::info!(
             event = "search_observation",
-            outcome = if stations.is_ok() {
-                "ok"
-            } else {
-                "repository_error"
-            },
+            outcome,
             elapsed_ms = started_at.elapsed().as_millis(),
             parser_elapsed_ms,
             embedding_elapsed_ms,

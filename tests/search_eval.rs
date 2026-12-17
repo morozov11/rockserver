@@ -43,6 +43,12 @@ mod e9_diagnostics;
 #[path = "search_eval/e9_explain.rs"]
 mod e9_explain;
 
+#[path = "search_eval/e10_support.rs"]
+mod e10_support;
+
+#[path = "search_eval/e10_latency.rs"]
+mod e10_latency;
+
 #[derive(Deserialize)]
 struct GoldenSet {
     catalog_version: String,

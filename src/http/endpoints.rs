@@ -20,6 +20,8 @@ mod account;
 mod admin_auth;
 #[path = "admin_console.rs"]
 mod admin_console;
+#[path = "admin_metrics.rs"]
+mod admin_metrics;
 #[path = "auth.rs"]
 mod auth;
 #[path = "browser_sync.rs"]
@@ -53,6 +55,7 @@ mod routes;
 mod search;
 #[path = "state.rs"]
 mod state;
+pub use state::{ClientRateLimits, PublicLimit};
 #[path = "station_icons.rs"]
 mod station_icons;
 #[path = "sync.rs"]

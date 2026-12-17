@@ -99,6 +99,11 @@ pub(super) async fn voice_command_impl(
                 endpoint = "voice_command",
                 "search timed out"
             );
+            crate::metrics::Registry::global().record_counter(
+                &crate::metrics::VOICE_SEARCH_TIMEOUTS,
+                &[("endpoint", "voice_command")],
+                1,
+            );
             return error_response(
                 StatusCode::GATEWAY_TIMEOUT,
                 "search_timeout",
@@ -122,6 +127,18 @@ pub(super) async fn voice_command_impl(
         stations = stations.len(),
         transcript_source = TRANSCRIPT_SOURCE_LABEL,
         "public request completed"
+    );
+    // The transcript is client-claimed: the source label marks the claim, not
+    // a proven recognition origin (owner decision 8, second input form).
+    crate::metrics::Registry::global().record_counter(
+        &crate::metrics::RECOGNITION_SOURCES,
+        &[
+            ("origin", TRANSCRIPT_SOURCE_LABEL),
+            ("provider", "claimed"),
+            ("model", "claimed"),
+            ("fallback", "false"),
+        ],
+        1,
     );
     with_request_id(
         Json(VoiceCommandResponseDto {
