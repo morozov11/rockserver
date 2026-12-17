@@ -1,5 +1,12 @@
 # Task log
 
+## E10 release and production bring-up — 2026-12-17
+
+- Committed the stage as `6d6cd06` («Add bounded metrics, per-client admission limits, and latency stand (E10)»; 44 files) and pushed to `master`; GitHub CI run `50031955291` completed `success` (required Rust checks, commit-SHA image build, Compose readiness smoke).
+- Deployed through OPS-001-D from clean HEAD: local `rockserver:sha-6d6cd0617a8e19374a9d9ac42a03c8638bda697f` and `rockserver-caddy:sha-6d6cd0617a8e19374a9d9ac42a03c8638bda697f` builds, checksummed transfer, remote `docker load` + revision-label verification, migrations and catalog seed (seed skipped because the pinned catalog was already ready), worker `status=succeeded`, `readiness=passed`, image `sha256:d7ceb584…`, catalog `2026.08.2-mobile.1` count `16825`; release log `/home/rockserver/logs/deploy-6d6cd0617a8e19374a9d9ac42a03c8638bda697f.log` on the VPS. The local watcher hit a transient SSH banner timeout after submitting the detached worker; a read-only status check confirmed `status=succeeded`.
+- Live verification through Caddy: all containers healthy (`rockserver-rockserver-1`, `rockserver-caddy-1`, `rockserver-postgres-1`, `rock-stt`, `rock-llm`, `rock-embedder`); `/health/ready`, `/health/live`, `/`, `/api/v1/languages` = 200; en «rock» `total=84` top «Rock» 0.873 (`RRF 0.873: tags #1, text #1, name similarity #1, vector #64`); ru «включи радио рок» `total=26` top «Радио ROKS» 0.663, second «Наше Радио Классик Рок» 0.643 (accepted E9 baseline order and scores hold); `GET /api/v1/admin/metrics` without an admin session = 401 and `/api/v1/voice/stream` without a WebSocket upgrade = 400 per contract; startup logs show the E10 metrics snapshot and embedding lifecycle `active=16825 covered=16825 processed=0 written=0`, with no `ERROR` or panic lines.
+- No new containers, services, migrations, or required env keys; optional client-limit overrides are present as empty strings in the container and fall back to safe defaults. The previous E9 image `rockserver:sha-cb2f491770f…` remains on the VPS for rollback.
+
 ## E10 logs, metrics, and per-client limits — 2026-12-16
 
 - Goal/scope: roadmap stage E10 («Логи без запросов, метрики, лимиты»), acceptance audits 12 (metrics script, baseline, numeric criterion) and 14 (no request text in logs). No architecture change; new `src/metrics/` module, wiring into the three provider clients and the search/voice paths, per-client admission limits on `POST /api/v1/search` and the voice API, an admin-scrapable metrics export, and a latency stand for the p95 criteria.
@@ -19,8 +26,6 @@
 - Deployed through OPS-001-D from clean HEAD: local `rockserver:sha-cb2f491770f…` build, checksummed transfer, remote `docker load` + revision-label verification, migrations and catalog seed, worker `status=succeeded`, `readiness=passed`, image `sha256:ec0f8fcd…`, `yandex_keys=4`; release log `/home/rockserver/logs/deploy-cb2f491770fabb73b2a256e37403a4cc1aba629b.log` on the VPS.
 - Live verification through Caddy: readiness 200; en «rock» `total=84` with scores in `[0,1]` and RRF reasons (vector branch active, e.g. `RRF 0.873: tags #1, text #1, name similarity #1, vector #64`); ru «включи радио рок» → «Радио ROKS» (0.663), «Наше Радио Классик Рок» (0.643) — matches the accepted baseline order; negative «как испечь хлеб» → `total=0`; typo «Радио Шансн» → Radio Shanson (0.657) through the fuzzy branch.
 - No schema, env, or service changes; the E7 rollback image stays on the VPS.
-
-# Task log
 
 ## E9 unified RRF ranking — 2026-12-11
 

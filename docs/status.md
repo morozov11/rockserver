@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-17
 
+## E10 released; logs, metrics, and per-client limits live on production — 2026-12-17
+
+- Stage E10 was committed as `6d6cd06` («Add bounded metrics, per-client admission limits, and latency stand (E10)»; 44 files) and pushed to `master`; GitHub CI run `50031955291` completed `success` (required Rust checks, commit-SHA image build, Compose readiness smoke). Deployed through OPS-001-D (`status=succeeded`, `readiness=passed`, commit `6d6cd0617a8e19374a9d9ac42a03c8638bda697f`, image `sha256:d7ceb584…`, catalog `2026.08.2-mobile.1` 16,825 stations, seed skipped because the pinned catalog was already ready). The local watcher lost its SSH status check to a transient banner timeout after submitting the detached worker; a read-only `status` check confirmed `status=succeeded`. Release log: `/home/rockserver/logs/deploy-6d6cd0617a8e19374a9d9ac42a03c8638bda697f.log`.
+- No new containers, services, schema migrations, or required environment keys: the existing `rock-embedder`, `rock-llm`, and `rock-stt` containers remain healthy, and the optional client-limit overrides are present as empty strings in the container and fall back to the safe defaults.
+- Verified live: `rockserver-rockserver-1`, `rockserver-caddy-1`, `rockserver-postgres-1`, `rock-stt`, `rock-llm`, and `rock-embedder` are healthy; `GET /health/ready`, `/health/live`, `/`, and `/api/v1/languages` return 200. `POST /api/v1/search` «rock» (en) returns `total=84`, top «Rock» 0.873 with `RRF 0.873: tags #1, text #1, name similarity #1, vector #64`; ru «включи радио рок» returns `total=26`, «Радио ROKS» 0.663 (`RRF 0.663: tags #8, text #10, vector #9`) and «Наше Радио Классик Рок» 0.643 — the accepted E9 order and scores hold. `GET /api/v1/admin/metrics` without an admin session returns 401 (route present), `GET /api/v1/voice/stream` without a WebSocket upgrade returns 400 per contract, startup logs contain the E10 metrics snapshot and embedding lifecycle `active=16825 covered=16825 processed=0 written=0` with no `ERROR` or panic lines.
+- Rollback: the previous verified E9 image `rockserver:sha-cb2f491770f…` remains on the VPS; reverting is a single OPS-001-D deploy of that commit (no schema or env change).
+
 ## E10 logs, metrics, and per-client limits — 2026-12-16
 
 - Roadmap stage E10 of `docs/roadmap/ai-provider-architecture.md` is implemented locally (nothing committed): audits 12 and 14 are closed.
