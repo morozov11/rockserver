@@ -167,6 +167,9 @@ impl CommandInterpreter for FakeInterpreter {
             "next" | "дальше" => (Intent::NextStation, None, None, None),
             "previous" | "назад" => (Intent::PreviousStation, None, None, None),
             "like" | "лайк" => (Intent::AddFavorite, None, None, None),
+            "show sensors" | "покажи датчики" => {
+                (Intent::ShowSensors, None, None, None)
+            }
             _ => (Intent::Unknown, None, None, None),
         };
         Ok(VoiceCommand {

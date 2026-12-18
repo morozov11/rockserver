@@ -1788,8 +1788,9 @@ paths:
         device session, announces its required `voice.main` surface in the start frame, and
         RockServer derives `source_device_id` server-side and echoes it in `ready`. Its recognized
         control intents (stop, resume, relative and absolute volume, station navigation,
-        favourites) are submitted through the normal device command router to that explicit
-        source device and terminate in a `VoiceDeviceCommandResult` carrying a typed intent echo;
+        favourites, and `show_sensors` for the Home dashboard) are submitted through the
+        normal device command router to that explicit source device and terminate in a
+        `VoiceDeviceCommandResult` carrying a typed intent echo;
         a recognized station request instead terminates in the ranked station list
         (`VoiceStreamResult` with `intent=play_radio`) so the device itself plays the first
         entry. For device station requests, the classified genre, mood, language and country
@@ -2687,7 +2688,9 @@ components:
         (decision 2026-09-09). `station_list`, `search`, `loading`, `offline` and
         `playback_error` are local device UI states rendered by the device itself; they are
         not presentation types, are never commanded remotely, and v1 adds no view beyond the
-        three listed here.
+        three listed here. The view list stays frozen for compatibility; on Rock display
+        firmware (ESP32 DASH-07) `sensor_grid` now opens the Home dashboard tab backed by the
+        device dashboard snapshot instead of a separate legacy overlay.
     SensorCapability:
       type: object
       additionalProperties: false
@@ -2871,6 +2874,9 @@ components:
       properties:
         surface_id: { type: string, minLength: 3, maxLength: 128 }
         view: { type: string, enum: [text, now_playing, sensor_grid, dismissed] }
+      description: >-
+        Observed display view. On ESP32 firmware `sensor_grid` reports the Home dashboard
+        presentation; manual tab changes are local UI state and do not rewrite this view.
     DeviceRuntimeState:
       type: object
       additionalProperties: false
@@ -3187,7 +3193,13 @@ components:
               type: array
               maxItems: 32
               items: { $ref: "#/components/schemas/SensorGridItem" }
-          description: sensor_grid carries normalized values and explicit freshness, independent of their provider source.
+          description: >-
+            Compatibility presentation for "show sensors" / Home. Items carry normalized
+            values and explicit freshness independent of their provider source and remain
+            bounded by the target display capability. Dashboard-capable devices (ESP32
+            DASH-07) switch to the Home tab and render the authoritative dashboard snapshot,
+            so an empty items array is valid for a device without local manifest sensor
+            entities. Replaying an identical presentation is idempotent on the device.
         - type: object
           additionalProperties: false
           required: [name, view, station_id, title]
@@ -3383,6 +3395,16 @@ components:
         connection_id: { $ref: "#/components/schemas/ConnectionId" }
         registration_deadline_seconds: { type: integer, const: 10 }
         limits: { $ref: "#/components/schemas/DeviceControlLimits" }
+        capabilities:
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items: { type: string, enum: [dashboard] }
+          description: >-
+            Optional v1 server capability extension. `dashboard` means the server accepts
+            `dashboard.subscribe` and pushes `dashboard.snapshot`/`dashboard.unchanged`; legacy
+            servers omit the field and close the socket with `invalid_message` for unknown
+            message types, so devices must not subscribe unless this capability is present.
     DeviceControlLimits:
       type: object
       additionalProperties: false
@@ -3760,10 +3782,12 @@ components:
       properties:
         intent:
           type: string
-          enum: [play_radio, stop, resume, next_station, previous_station, volume_change, set_volume, add_favorite, unknown]
+          enum: [play_radio, stop, resume, next_station, previous_station, volume_change, set_volume, add_favorite, show_sensors, unknown]
           description: >-
-            Requested action. `unknown` and payloads violating the structured-command
-            invariants are rejected with `invalid_payload` or `unsupported_intent`.
+            Requested action. `show_sensors` opens the device Home sensor dashboard
+            (`display.show_view` `sensor_grid`) and takes no payload fields. `unknown` and
+            payloads violating the structured-command invariants are rejected with
+            `invalid_payload` or `unsupported_intent`.
         query:
           $ref: "#/components/schemas/VoiceRadioQuery"
         volume_delta:
@@ -3813,7 +3837,7 @@ components:
           description: Echo of the ingested `voice.command` envelope message id for correlation.
         intent:
           type: string
-          enum: [play_radio, stop, resume, next_station, previous_station, volume_change, set_volume, add_favorite]
+          enum: [play_radio, stop, resume, next_station, previous_station, volume_change, set_volume, add_favorite, show_sensors]
           description: The intent that was executed.
         status:
           type: string
@@ -4194,7 +4218,7 @@ components:
           enum: [succeeded, failed]
         intent:
           type: string
-          enum: [stop, resume, next_station, previous_station, volume_change, set_volume, add_favorite]
+          enum: [stop, resume, next_station, previous_station, volume_change, set_volume, add_favorite, show_sensors]
     VoiceStreamErrorCode:
       type: string
       enum:

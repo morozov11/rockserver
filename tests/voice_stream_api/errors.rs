@@ -9,7 +9,7 @@ use super::common::*;
 
 #[tokio::test]
 async fn unsupported_intent_is_a_deterministic_error() {
-    let unsupported = Harness::new("show sensors", stations(1), DEFAULT_VOICE_COMMAND_TIMEOUT);
+    let unsupported = Harness::new("show weather", stations(1), DEFAULT_VOICE_COMMAND_TIMEOUT);
     assert_eq!(unsupported.run_error().await, "unsupported_intent");
 }
 

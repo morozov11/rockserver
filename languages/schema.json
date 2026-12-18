@@ -234,6 +234,7 @@
         "volume_down",
         "set_volume",
         "add_favorite",
+        "show_sensors",
         "genres"
       ],
       "properties": {
@@ -281,6 +282,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/nonEmptyString" },
           "description": "Фразы добавления в избранное."
+        },
+        "show_sensors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmptyString" },
+          "description": "Фразы показа датчиков (открывает вкладку Home)."
         },
         "genres": {
           "type": "object",

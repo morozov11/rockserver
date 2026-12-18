@@ -1,0 +1,7 @@
+{
+  "protocol_version": 1,
+  "message_id": "10000000-0000-4000-8000-000000000038",
+  "type": "device.command",
+  "sent_at": "2026-12-18T12:00:00Z",
+  "payload": { "command_id": "60000000-0000-4000-8000-000000000007", "target": { "device_id": "40000000-0000-4000-8000-000000000002", "surface_id": "display.main" }, "body": { "name": "display.show_view", "view": "sensor_grid", "title": "Sensors", "items": [] } }
+}

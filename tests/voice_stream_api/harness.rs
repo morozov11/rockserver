@@ -122,6 +122,26 @@ impl Harness {
         )
     }
 
+    /// Builds a harness that registers a device with the supplied manifest and scopes.
+    pub fn with_manifest_and_scopes(
+        transcript: &str,
+        stations: Vec<RankedStation>,
+        timeout: Duration,
+        manifest: DeviceManifest,
+        scopes: Vec<DeviceControlScope>,
+    ) -> Self {
+        Self::build_with_manifest_inner(
+            FakeStt::new(Some(transcript)),
+            transcript,
+            stations,
+            timeout,
+            Duration::ZERO,
+            true,
+            manifest,
+            scopes,
+        )
+    }
+
     /// Harness for account-favourite scenarios: wires the personal-data store and
     /// pre-seeds the device's reported playback state. `playing` is `(status, station_id)`.
     pub fn with_favourites(
@@ -230,6 +250,30 @@ impl Harness {
         register_device: bool,
         manifest: DeviceManifest,
     ) -> Self {
+        Self::build_with_manifest_inner(
+            stt,
+            transcript,
+            stations,
+            timeout,
+            search_delay,
+            register_device,
+            manifest,
+            vec![DeviceControlScope::MediaControl],
+        )
+    }
+
+    /// Core harness builder; all public constructors delegate here.
+    #[allow(clippy::too_many_arguments)]
+    fn build_with_manifest_inner(
+        stt: FakeStt,
+        transcript: &str,
+        stations: Vec<RankedStation>,
+        timeout: Duration,
+        search_delay: Duration,
+        register_device: bool,
+        manifest: DeviceManifest,
+        scopes: Vec<DeviceControlScope>,
+    ) -> Self {
         let owner_id = Uuid::new_v4();
         let device_id = Uuid::new_v4();
         let connection_id = Uuid::new_v4();
@@ -251,7 +295,7 @@ impl Harness {
                     replacement,
                     outbound,
                     manifest,
-                    scopes: vec![DeviceControlScope::MediaControl],
+                    scopes,
                 },
                 Instant::now(),
             );

@@ -230,9 +230,13 @@ async fn execute_control_command(
             command_id,
             received_at: timestamp_now(),
             context: ResolutionContext {
+                // A device voice session is spoken on `voice.main`, which is not
+                // a display target: leave the surface unset so display intents
+                // (now_playing, show_sensors) select the sole display surface
+                // from the manifest instead of narrowing to `voice.main`.
                 current_target: Some(CurrentTarget {
                     device_id: Some(target),
-                    surface_id: scope.surface_id.clone(),
+                    surface_id: None,
                 }),
                 canonical_areas: Vec::new(),
             },

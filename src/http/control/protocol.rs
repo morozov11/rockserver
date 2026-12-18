@@ -122,6 +122,9 @@ pub(super) struct DeviceControlLimits {
     max_stream_redirects: u8,
 }
 
+/// Server capability advertised in `protocol.welcome` for `dashboard.subscribe`.
+pub(super) const DASHBOARD_CAPABILITY: &str = "dashboard";
+
 /// Version-negotiation reply.
 #[derive(Serialize)]
 pub(super) struct WelcomePayload {
@@ -129,6 +132,8 @@ pub(super) struct WelcomePayload {
     pub(super) connection_id: Uuid,
     pub(super) registration_deadline_seconds: u8,
     pub(super) limits: DeviceControlLimits,
+    /// Optional v1 extension: clients without this capability must not subscribe to dashboards.
+    pub(super) capabilities: Vec<&'static str>,
 }
 
 /// Registration acknowledgement with only server-derived identity fields.

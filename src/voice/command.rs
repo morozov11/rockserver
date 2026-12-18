@@ -48,6 +48,8 @@ pub enum Intent {
     SetVolume,
     /// Add the currently playing station to the account favourites.
     AddFavorite,
+    /// Open the sensor dashboard (`display.show_view` `sensor_grid`) on the device.
+    ShowSensors,
     /// The utterance cannot be mapped safely to a supported action.
     Unknown,
 }

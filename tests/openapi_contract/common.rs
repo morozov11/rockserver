@@ -97,6 +97,11 @@ pub const DEVICE_CONTROL_FIXTURES: &[FixtureSpec] = &[
         valid: true,
     },
     FixtureSpec {
+        file: "display-home-sensor-grid-command-server.json",
+        schema: "DeviceCommandMessage",
+        valid: true,
+    },
+    FixtureSpec {
         file: "station-command-server.json",
         schema: "DeviceCommandMessage",
         valid: true,

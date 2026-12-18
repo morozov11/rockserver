@@ -266,6 +266,8 @@ pub struct CommandDictionary {
     pub set_volume: Vec<String>,
     /// Tokens or phrases requesting adding to favorites.
     pub add_favorite: Vec<String>,
+    /// Tokens or phrases requesting the sensor dashboard (`show_sensors`).
+    pub show_sensors: Vec<String>,
     /// Basic genre words for fallback radio intent resolution.
     pub genres: GenreKeywords,
 }
@@ -294,6 +296,11 @@ impl CommandDictionary {
     /// Returns true if the token requests adding station to favorites.
     pub fn is_add_favorite(&self, token: &str) -> bool {
         self.add_favorite.iter().any(|w| w == token)
+    }
+
+    /// Returns true if the token requests the sensor dashboard.
+    pub fn is_show_sensors(&self, token: &str) -> bool {
+        self.show_sensors.iter().any(|w| w == token)
     }
 
     /// Returns true if the token requests volume increase.
@@ -327,6 +334,7 @@ impl CommandDictionary {
         tokens.extend(self.volume_down.iter().cloned());
         tokens.extend(self.set_volume.iter().cloned());
         tokens.extend(self.add_favorite.iter().cloned());
+        tokens.extend(self.show_sensors.iter().cloned());
         tokens.extend(self.genres.rock.iter().cloned());
         tokens.extend(self.genres.jazz.iter().cloned());
         tokens.extend(self.genres.metal.iter().cloned());

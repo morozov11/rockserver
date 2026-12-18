@@ -8,6 +8,24 @@ fn serde_round_trip_and_schema_are_strict() {
 }
 
 #[test]
+fn show_sensors_round_trips_and_rejects_payload_fields() {
+    let command: VoiceCommand = serde_json::from_str(r#"{"intent":"show_sensors"}"#).unwrap();
+    assert_eq!(command.intent, Intent::ShowSensors);
+    assert!(command.query.is_none() && command.volume_delta.is_none());
+    assert!(control_command(Intent::ShowSensors).validate().is_ok());
+    assert!(
+        VoiceCommand {
+            intent: Intent::ShowSensors,
+            query: None,
+            volume_delta: Some(5),
+            volume_level: None,
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[test]
 fn resume_and_add_favorite_round_trip_through_schema_and_serde() {
     for (payload, expected) in [
         (r#"{"intent":"resume"}"#, Intent::Resume),

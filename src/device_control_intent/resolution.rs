@@ -104,10 +104,12 @@ fn resolve_sensors(request: &ResolutionRequest, target: Option<&IntentTarget>) -
     {
         return ResolutionResult::Error(error);
     }
+    // Dashboard-backed displays (ESP32 DASH-07) advertise `sensor_grid` and keep
+    // their Home cards in the server snapshot, not in manifest sensor entities.
+    // They still resolve a bounded `sensor_grid` display command that opens the
+    // Home tab; devices with local readable sensors keep the compatibility cards.
     let devices = compatible_devices(request, target, |device| {
-        device.online
-            && readable_sensor_count(device) > 0
-            && display_capable(&device.manifest, ViewKind::SensorGrid)
+        device.online && display_capable(&device.manifest, ViewKind::SensorGrid)
     });
     let device = match select_device(request, target, devices) {
         Ok(device) => device,
@@ -130,6 +132,9 @@ fn resolve_sensors(request: &ResolutionRequest, target: Option<&IntentTarget>) -
             )
         })
         .collect::<Vec<_>>();
+    // `sensor_grid` remains the v1 wire presentation for "show sensors":
+    // dashboard-capable devices open the Home tab on it, while legacy displays
+    // render the bounded `items` compatibility cards (possibly empty).
     let presentation = Presentation::SensorGrid {
         title: "Sensors".into(),
         items: cards,

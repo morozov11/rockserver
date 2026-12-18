@@ -165,6 +165,7 @@ async fn run(mut socket: WebSocket, principal: DeviceControlPrincipal, runtime: 
             connection_id,
             registration_deadline_seconds: 10,
             limits: limits(),
+            capabilities: vec![DASHBOARD_CAPABILITY],
         },
     )
     .await

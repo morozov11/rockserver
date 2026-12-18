@@ -1114,8 +1114,6 @@
     "word_transliterations": []
 "commands":
   "unsupported":
-  - "sensor"
-  - "sensors"
   - "temperature"
   - "light"
   - "relay"
@@ -1141,6 +1139,9 @@
   - "like"
   - "favorite"
   - "favourite"
+  "show_sensors":
+  - "sensors"
+  - "sensor"
   "genres":
     "rock":
     - "rock"

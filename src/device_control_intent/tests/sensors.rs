@@ -69,6 +69,44 @@ fn stale_missing_and_unavailable_values_are_never_zero_or_current() {
 }
 
 #[test]
+fn show_sensors_resolves_dashboard_device_with_empty_compatibility_items() {
+    let id = DeviceId(Uuid::new_v4());
+    let request = request(vec![device(id, true, 0)]);
+    let result = resolve(
+        &request,
+        &UserIntent::ShowSensors {
+            target: Some(IntentTarget {
+                device_id: Some(id),
+                surface_id: Some("display.main".into()),
+                area_id: None,
+            }),
+        },
+    );
+    let ResolutionResult::Plan(plan) = result else {
+        panic!("expected plan for dashboard device without local sensor entities");
+    };
+    assert_eq!(
+        plan.presentation,
+        Some(Presentation::SensorGrid {
+            title: "Sensors".into(),
+            items: Vec::new(),
+        })
+    );
+    let command = &plan.commands[0];
+    assert_eq!(command.target.surface_id.as_deref(), Some("display.main"));
+    assert!(command.validate_at(&request.received_at).is_ok());
+    assert_eq!(
+        serde_json::to_value(&command.body).unwrap(),
+        json!({
+            "name": "display.show_view",
+            "view": "sensor_grid",
+            "title": "Sensors",
+            "items": []
+        })
+    );
+}
+
+#[test]
 fn query_sensor_requires_one_readable_entity_and_state_scope() {
     let id = DeviceId(Uuid::new_v4());
     let mut request = request(vec![device(id, true, 2)]);

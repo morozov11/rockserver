@@ -61,6 +61,7 @@ pub(super) fn device_user_intent(
                 "The volume command is invalid.",
             )),
         },
+        VoiceIntent::ShowSensors => Ok(UserIntent::ShowSensors { target }),
         VoiceIntent::PlayRadio | VoiceIntent::AddFavorite | VoiceIntent::Unknown => Err((
             VoiceStreamErrorCode::UnsupportedIntent,
             "This voice intent is not supported.",

@@ -58,6 +58,11 @@ fn assert_voice_payload_schemas(document: &JsonValue) {
     assert_component_valid(
         document,
         "VoiceCommandPayload",
+        &json!({"intent": "show_sensors"}),
+    );
+    assert_component_valid(
+        document,
+        "VoiceCommandPayload",
         &json!({"intent": "play_radio", "query": {"genres": ["rock"]}}),
     );
     assert_component_invalid(
@@ -78,6 +83,15 @@ fn assert_voice_payload_schemas(document: &JsonValue) {
         &json!({
             "message_id": "40000000-0000-4000-8000-000000000009",
             "intent": "stop",
+            "status": "succeeded"
+        }),
+    );
+    assert_component_valid(
+        document,
+        "VoiceCommandResultPayload",
+        &json!({
+            "message_id": "40000000-0000-4000-8000-000000000009",
+            "intent": "show_sensors",
             "status": "succeeded"
         }),
     );

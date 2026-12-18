@@ -1,7 +1,9 @@
 //! Device voice command routing tests: playback, volume, and navigation.
 
 use rockserver::{
-    device_control::{CommandBody, CommandStatus, DeviceId, VolumeCommand},
+    device_control::{
+        CommandBody, CommandStatus, DeviceControlScope, DeviceId, Presentation, VolumeCommand,
+    },
     http::DEFAULT_VOICE_COMMAND_TIMEOUT,
 };
 
@@ -40,6 +42,42 @@ async fn device_voice_routes_stop_resume_and_volume_through_the_normal_router() 
                 },
             ) => assert_eq!(actual, delta),
             (_, body) => panic!("unexpected routed command: {body:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn device_voice_show_sensors_routes_the_home_sensor_grid_presentation() {
+    for transcript in ["show sensors", "покажи датчики"] {
+        let harness = Harness::with_manifest_and_scopes(
+            transcript,
+            stations(1),
+            DEFAULT_VOICE_COMMAND_TIMEOUT,
+            dashboard_manifest(),
+            vec![
+                DeviceControlScope::EntityStateRead,
+                DeviceControlScope::DisplayControl,
+            ],
+        );
+        let (command, frame) = harness.run_success_pair().await;
+        assert_eq!(frame["intent"], "show_sensors");
+        assert_eq!(frame["status"], "succeeded");
+        assert_eq!(command.target.device_id, DeviceId(harness.device_id));
+        assert_eq!(command.target.surface_id.as_deref(), Some("display.main"));
+        let wire = serde_json::to_value(&command.body).unwrap();
+        assert_eq!(wire["name"], "display.show_view");
+        assert_eq!(wire["view"], "sensor_grid");
+        assert_eq!(wire["title"], "Sensors");
+        assert_eq!(wire["items"], serde_json::json!([]));
+        match command.body {
+            CommandBody::Display { presentation } => assert_eq!(
+                presentation,
+                Presentation::SensorGrid {
+                    title: "Sensors".to_owned(),
+                    items: Vec::new(),
+                }
+            ),
+            body => panic!("unexpected routed command: {body:?}"),
         }
     }
 }

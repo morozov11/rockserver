@@ -236,10 +236,9 @@ pub(super) async fn registered_player(
     .await;
     let (opcode, welcome) = read_frame(&mut stream).await;
     assert_eq!(opcode, 1);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&welcome).unwrap()["type"],
-        "protocol.welcome"
-    );
+    let welcome: Value = serde_json::from_slice(&welcome).unwrap();
+    assert_eq!(welcome["type"], "protocol.welcome");
+    assert_eq!(welcome["payload"]["capabilities"], json!(["dashboard"]));
     write_frame(
         &mut stream,
         1,

@@ -27,6 +27,10 @@ pub enum UserIntent {
         target: Option<IntentTarget>,
     },
     /// Builds a sensor-grid presentation for one selected display/device.
+    ///
+    /// `sensor_grid` remains the v1 compatibility presentation for "show
+    /// sensors" / Home: dashboard-capable devices open their Home tab on it
+    /// even when they declare no local sensor entities.
     ShowSensors {
         /// Optional typed display selector.
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -9,7 +9,7 @@ unless their schema below is an explicitly source-neutral projection component.
 | Fixture | Direction | OpenAPI component schema | Validity / expected outcome | Flow |
 | --- | --- | --- | --- | --- |
 | `hello-client.json` | client → server | `ProtocolHelloMessage` | valid | v1 negotiation starts. |
-| `welcome-server.json` | server → client | `ProtocolWelcomeMessage` | valid | server selects v1 and publishes fixed limits. |
+| `welcome-server.json` | server → client | `ProtocolWelcomeMessage` | valid | server selects v1, publishes fixed limits, and advertises optional capability `dashboard` so clients know `dashboard.subscribe` is supported. |
 | `rockcast-register-client.json` | client → server | `DeviceRegisterMessage` | valid | RockCast registers player and voice_endpoint roles, playback, station, volume, Chromecast, relay, and voice.input capabilities, and the voice.main surface. |
 | `rockcast-registered-server.json` | server → client | `DeviceRegisteredMessage` | valid | server-derived connection, identity and policy after registration. |
 | `esp32-register-client.json` | client → server | `DeviceRegisterMessage` | valid | ESP32 radio registers with player/controller/display/voice roles; `media.station` allows only `rockserver_catalog`, volume is 0..100 step 1, surfaces are `display.main` and `voice.main`. No sensors are declared on this board. |
@@ -22,7 +22,8 @@ unless their schema below is an explicitly source-neutral projection component.
 | `device-catalog-response.json` | HTTP response (implemented, RS-2) | `DeviceCatalogPage` | valid | one bounded device-facing catalog browse page of `DeviceStationDto` metadata; `stream_url` is deliberately absent and the cursor is the last stable station ID. |
 | `ha-normalized-entity-directory-entry.json` | HTTP/projection | `EntityDirectoryEntry` | valid | source-neutral allowlisted Home Assistant entity metadata; it deliberately carries no paired device or provider-native identity. |
 | `ha-normalized-entity-state.json` | HTTP/projection | `EntityStateSnapshot` | valid | source-neutral normalized allowlisted Home Assistant state. |
-| `display-sensor-grid-command-server.json` | server → ESP32 | `DeviceCommandMessage` | valid | explicit `display.main` sensor-grid presentation. |
+| `display-sensor-grid-command-server.json` | server → ESP32 | `DeviceCommandMessage` | valid | explicit `display.main` sensor-grid compatibility presentation with bounded cards; on ESP32 DASH-08 it opens the Home dashboard tab. |
+| `display-home-sensor-grid-command-server.json` | server → ESP32 | `DeviceCommandMessage` | valid | `show_sensors` / Home sensor-grid presentation with an empty compatibility `items` array for a dashboard-backed device that has no local manifest sensor entities; on ESP32 it opens the Home tab. |
 | `station-command-server.json` | server → RockCast | `DeviceCommandMessage` | valid | explicit catalog station command begins lifecycle. |
 | `station-command-received-server.json` | server → controller | `CommandReceivedMessage` | valid | receipt for the station command. |
 | `station-command-accepted-rockcast.json` | RockCast → server | `CommandAcceptedMessage` | valid | target started processing. |

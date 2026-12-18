@@ -77,7 +77,7 @@ fn device_control_v1_golden_fixtures_match_schemas_and_flows() {
         .collect();
     assert_eq!(
         message_ids.len(),
-        37,
+        38,
         "message IDs must be distinct across the v1 flows"
     );
 

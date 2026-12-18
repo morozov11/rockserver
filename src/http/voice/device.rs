@@ -72,8 +72,6 @@ pub(crate) enum DeviceVoiceOutcome {
 pub(crate) struct DeviceCommandScope {
     /// Correlation id forwarded to the command router and the logs.
     request_id: String,
-    /// Surface the command was spoken on, when the session announced one.
-    surface_id: Option<String>,
     /// Locale used for ranking terms and command interpretation.
     locale: String,
     /// Maximum number of ranked stations returned by a search.
@@ -87,7 +85,6 @@ impl DeviceCommandScope {
     fn for_stream(request_id: &str, start: &ValidatedVoiceStreamStart) -> Self {
         Self {
             request_id: request_id.to_owned(),
-            surface_id: start.surface_id.clone(),
             locale: start.locale.clone(),
             limit: start.limit,
             exclude_station_ids: start.exclude_station_ids.clone(),
@@ -97,11 +94,10 @@ impl DeviceCommandScope {
     /// Scope of a client-claimed command on the device-control channel.
     ///
     /// No transcript or start frame exists: the command always targets the
-    /// `voice.main` surface and uses the device autoplay limit of the stream path.
+    /// device autoplay limit of the stream path.
     fn for_ingest(request_id: &str, locale: &str) -> Self {
         Self {
             request_id: request_id.to_owned(),
-            surface_id: Some("voice.main".to_owned()),
             locale: locale.to_owned(),
             limit: 10,
             exclude_station_ids: BTreeSet::new(),

@@ -8,7 +8,7 @@ use std::{
 use rockserver::{
     device_control::{
         CATALOG_STATION_SOURCE, DeviceCapabilities, DeviceCapability, DeviceManifest, DeviceRole,
-        Surface, SurfaceKind,
+        Surface, SurfaceKind, ViewKind,
     },
     search::{RankedStation, Station, StationHealth},
 };
@@ -76,6 +76,24 @@ pub fn navigating_manifest() -> DeviceManifest {
         panic!("radio manifest must contain a playback capability");
     };
     actions.extend(["next".to_owned(), "previous".to_owned()]);
+    manifest
+}
+
+/// Manifest of a dashboard-capable display with no local sensor entities.
+pub fn dashboard_manifest() -> DeviceManifest {
+    let mut manifest = radio_manifest();
+    manifest.roles.push(DeviceRole::DisplaySurface);
+    manifest.capabilities.items.push(DeviceCapability::Display {
+        views: vec![ViewKind::Text, ViewKind::NowPlaying, ViewKind::SensorGrid],
+        max_items: 8,
+        max_text_length: 128,
+    });
+    manifest.surfaces.push(Surface {
+        surface_id: "display.main".to_owned(),
+        kind: SurfaceKind::Display,
+        label: "Display".to_owned(),
+        views: vec![ViewKind::Text, ViewKind::NowPlaying, ViewKind::SensorGrid],
+    });
     manifest
 }
 

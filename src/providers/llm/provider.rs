@@ -101,10 +101,21 @@ impl CommandInterpreter for LlmCommandInterpreter {
     ) -> Result<VoiceCommand, CommandInterpretationError> {
         validate_command_input(transcript, locale)?;
 
+        let local = DeterministicCommandInterpreter
+            .interpret(transcript, locale)
+            .await;
+        // The external LLM contract has no show_sensors intent yet. Keep the
+        // sensor-dashboard phrase deterministic so "show sensors"/"покажи
+        // датчики" cannot be misclassified as a radio search.
+        if local
+            .as_ref()
+            .is_ok_and(|command| command.intent == Intent::ShowSensors)
+        {
+            return local;
+        }
+
         let Some(service) = &self.service else {
-            return DeterministicCommandInterpreter
-                .interpret(transcript, locale)
-                .await;
+            return local;
         };
 
         let tokens = tokenize(transcript);
@@ -116,11 +127,7 @@ impl CommandInterpreter for LlmCommandInterpreter {
                     }) =>
             {
                 // Rescue unknown verdicts for recognized basic commands.
-                let rescued = DeterministicCommandInterpreter
-                    .interpret(transcript, locale)
-                    .await
-                    .ok()
-                    .filter(|cmd| cmd.intent != Intent::Unknown);
+                let rescued = local.ok().filter(|cmd| cmd.intent != Intent::Unknown);
                 match rescued {
                     Some(cmd) => {
                         tracing::warn!(
@@ -137,9 +144,7 @@ impl CommandInterpreter for LlmCommandInterpreter {
                     %err,
                     "LLM voice command interpreter failed; degrading to deterministic fallback"
                 );
-                DeterministicCommandInterpreter
-                    .interpret(transcript, locale)
-                    .await
+                local
             }
         }
     }

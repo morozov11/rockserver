@@ -152,6 +152,37 @@ async fn provider_failure_falls_back_for_volume_phrases_end_to_end() {
 }
 
 #[tokio::test]
+async fn show_sensors_is_recognized_in_russian_and_english() {
+    for (transcript, locale) in [("покажи датчики", "ru"), ("show sensors", "en")] {
+        let command = DeterministicCommandInterpreter
+            .interpret(transcript, locale)
+            .await
+            .unwrap();
+        assert_eq!(
+            command.intent,
+            Intent::ShowSensors,
+            "transcript: {transcript}"
+        );
+        assert!(command.query.is_none() && command.volume_delta.is_none());
+    }
+    let temperature = DeterministicCommandInterpreter
+        .interpret("какая температура", "ru")
+        .await
+        .unwrap();
+    assert_eq!(temperature.intent, Intent::Unknown);
+}
+
+#[tokio::test]
+async fn provider_failure_preserves_show_sensors_command() {
+    let interpreter = LlmCommandInterpreter::new(Arc::new(FailingService));
+    let command = interpreter.interpret("покажи датчики", "ru").await.unwrap();
+    assert_eq!(command.intent, Intent::ShowSensors);
+    let unknown = LlmCommandInterpreter::new(Arc::new(UnknownService));
+    let command = unknown.interpret("show sensors", "en").await.unwrap();
+    assert_eq!(command.intent, Intent::ShowSensors);
+}
+
+#[tokio::test]
 async fn provider_failure_preserves_unsupported_commands_as_unknown() {
     let interpreter = LlmCommandInterpreter::new(Arc::new(FailingService));
     let command = interpreter

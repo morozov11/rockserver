@@ -69,6 +69,13 @@ impl CommandInterpreter for DeterministicCommandInterpreter {
         }
 
         if tokens.iter().any(|t| {
+            module.commands.is_show_sensors(t)
+                || (lang != "en" && en_module.commands.is_show_sensors(t))
+        }) {
+            return Ok(control_command(Intent::ShowSensors));
+        }
+
+        if tokens.iter().any(|t| {
             module.commands.is_volume_up(t) || (lang != "en" && en_module.commands.is_volume_up(t))
         }) {
             return Ok(VoiceCommand {
