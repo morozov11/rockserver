@@ -18,6 +18,9 @@ from .normalization import sensor_reading, weather_reading
 
 DOMAIN = "rockserver_bridge"
 _LOGGER = logging.getLogger(__name__)
+HEARTBEAT_SECONDS = 30
+FORECAST_REFRESH_SECONDS = 900
+FRAME_PACING_SECONDS = 1.1
 
 CONFIG_SCHEMA = vol.Schema({
     vol.Optional(DOMAIN): vol.Schema({
@@ -81,13 +84,12 @@ async def _run(hass, server_url, credential, local_sensors, local_weather):
     """Reconnect with bounded jitter and resync from HA state on every connection."""
     pending = {}
     changed = asyncio.Event()
+    selected = set()
 
     @callback
     def state_changed(event: Event):
         entity_id = event.data.get("entity_id")
-        relevant = (entity_id in local_sensors or entity_id == local_weather) if local_sensors is not None else (
-            isinstance(entity_id, str) and (entity_id.startswith("sensor.") or entity_id.startswith("weather.")))
-        if relevant:
+        if isinstance(entity_id, str) and entity_id in selected:
             pending[entity_id] = event.data.get("new_state")
             changed.set()
 
@@ -97,17 +99,18 @@ async def _run(hass, server_url, credential, local_sensors, local_weather):
     try:
         while True:
             try:
+                # Application heartbeat frames keep the session alive; protocol PING frames are avoided.
                 async with session.ws_connect(server_url, headers={"Authorization": f"Bearer {credential}"},
-                                              heartbeat=30, max_msg_size=65536, timeout=15) as ws:
-                    await _connected(hass, ws, pending, changed, local_sensors, local_weather)
+                                              max_msg_size=65536, timeout=15) as ws:
+                    await _connected(hass, ws, pending, changed, local_sensors, local_weather, selected)
                 delay = 1.0
             except asyncio.CancelledError:
                 raise
             except WSServerHandshakeError as error:
                 _LOGGER.warning("RockServer bridge connection refused (HTTP %s)", error.status)
                 delay = 300.0 if error.status == 401 else min(delay * 2, 60.0)
-            except Exception:
-                _LOGGER.warning("RockServer bridge disconnected; retrying")
+            except Exception as error:
+                _LOGGER.warning("RockServer bridge disconnected; retrying (%s)", type(error).__name__)
                 delay = min(delay * 2, 60.0)
             await asyncio.sleep(delay + random.uniform(0, min(delay / 4, 5)))
     finally:
@@ -125,11 +128,16 @@ async def _exchange(ws, payload, expected):
     return reply
 
 
-async def _connected(hass, ws, pending, changed, local_sensors, local_weather):
+async def _connected(hass, ws, pending, changed, local_sensors, local_weather, selected=None):
     """Send a full snapshot, then coalesced changes, weather and heartbeat."""
     welcome = await _exchange(ws, {"type": "integration.hello", "protocol_version": 1}, "integration.welcome")
     sensors = set(welcome["allowed_sensors"]) if local_sensors is None else local_sensors.intersection(welcome["allowed_sensors"])
     weather_entity = welcome["weather_entity"] if local_weather is None else (local_weather if welcome["weather_entity"] == local_weather else None)
+    if selected is not None:
+        selected.clear()
+        selected.update(sensors)
+        if weather_entity:
+            selected.add(weather_entity)
     revision = 1
     pending.clear()
     changed.clear()
@@ -140,26 +148,28 @@ async def _connected(hass, ws, pending, changed, local_sensors, local_weather):
     forecast = []
     forecast_observed_at = None
     last_sent = time.monotonic()
+    last_heartbeat = last_sent
     while True:
         weather_changed = weather_entity in pending
-        due = last_forecast is None or time.monotonic() - last_forecast >= 900
+        due = last_forecast is None or time.monotonic() - last_forecast >= FORECAST_REFRESH_SECONDS
         if weather_entity and (weather_changed or due):
             if due:
                 try:
                     result = await hass.services.async_call("weather", "get_forecasts", {"type": "daily"},
                                                             target={"entity_id": weather_entity},
                                                             blocking=True, return_response=True)
-                    fresh = result.get(weather_entity, {}).get("forecast", [])
+                    entry = result.get(weather_entity) if isinstance(result, dict) else None
+                    fresh = entry.get("forecast") if isinstance(entry, dict) else None
                     if isinstance(fresh, list):
                         forecast = fresh
                         forecast_observed_at = datetime.now(timezone.utc).isoformat()
                 except asyncio.CancelledError:
                     raise
-                except Exception:
-                    _LOGGER.warning("RockServer bridge forecast refresh failed")
+                except Exception as error:
+                    _LOGGER.warning("RockServer bridge forecast refresh failed (%s)", type(error).__name__)
                 last_forecast = time.monotonic()
             revision += 1
-            await asyncio.sleep(max(0, last_sent + 1.1 - time.monotonic()))
+            await asyncio.sleep(max(0, last_sent + FRAME_PACING_SECONDS - time.monotonic()))
             await _exchange(ws, {"type": "integration.weather", "revision": revision,
                                  "weather": weather_reading(weather_entity, hass.states.get(weather_entity), forecast, forecast_observed_at)},
                             "integration.ack")
@@ -169,12 +179,18 @@ async def _connected(hass, ws, pending, changed, local_sensors, local_weather):
         changed.clear()
         if changes:
             revision += 1
-            await asyncio.sleep(max(0, last_sent + 1.1 - time.monotonic()))
+            await asyncio.sleep(max(0, last_sent + FRAME_PACING_SECONDS - time.monotonic()))
             await _exchange(ws, {"type": "integration.state", "revision": revision,
                                  "sensors": [sensor_reading(entity, state) for entity, state in sorted(changes.items())]},
                             "integration.ack")
             last_sent = time.monotonic()
+        now = time.monotonic()
+        if now - last_heartbeat >= HEARTBEAT_SECONDS:
+            await _exchange(ws, {"type": "integration.heartbeat"}, "integration.heartbeat")
+            last_heartbeat = time.monotonic()
+            continue
         try:
-            await asyncio.wait_for(changed.wait(), timeout=30)
+            await asyncio.wait_for(changed.wait(), timeout=max(0.0, last_heartbeat + HEARTBEAT_SECONDS - now))
         except asyncio.TimeoutError:
             await _exchange(ws, {"type": "integration.heartbeat"}, "integration.heartbeat")
+            last_heartbeat = time.monotonic()

@@ -121,19 +121,70 @@ class ConfigSchemaTests(unittest.TestCase):
         self.assertIn(("optional", bridge.DOMAIN), bridge.CONFIG_SCHEMA)
 
 
+class HeartbeatRockServer:
+    def __init__(self, stop_after_heartbeats=2):
+        self.sent = []
+        self.stop_after_heartbeats = stop_after_heartbeats
+
+    async def send_json(self, payload):
+        self.sent.append(payload)
+
+    async def receive_json(self):
+        payload = self.sent[-1]
+        kind = payload["type"]
+        if kind == "integration.hello":
+            return {"type": "integration.welcome", "allowed_sensors": ["sensor.room_temperature"],
+                    "weather_entity": "weather.home"}
+        if kind in ("integration.snapshot", "integration.state", "integration.weather"):
+            return {"type": "integration.ack", "revision": payload["revision"]}
+        if kind == "integration.heartbeat":
+            if sum(1 for item in self.sent if item["type"] == "integration.heartbeat") >= self.stop_after_heartbeats:
+                raise EndSession
+            return {"type": "integration.heartbeat", "revision": 2}
+        raise AssertionError(f"unexpected frame {kind}")
+
+
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_fake_ha_resyncs_to_fake_server_after_reconnect(self):
         ha = FakeHA()
         for local_sensors, local_weather in (({"sensor.room_temperature"}, "weather.home"), (None, None)):
             server = FakeRockServer()
+            selected = set()
             with self.assertRaises(EndSession):
                 await asyncio.wait_for(
                     bridge._connected(ha, server, {}, asyncio.Event(),
-                                      local_sensors, local_weather), 5)
+                                      local_sensors, local_weather, selected), 5)
             self.assertEqual([message["type"] for message in server.sent],
                              ["integration.hello", "integration.snapshot", "integration.weather"])
             self.assertAlmostEqual(server.sent[1]["sensors"][0]["value"], 20)
             self.assertEqual(server.sent[2]["weather"]["forecast"][0]["temperature"], 9)
+            self.assertEqual(selected, {"sensor.room_temperature", "weather.home"})
+
+    async def test_heartbeat_is_sent_despite_continuous_state_events(self):
+        ha = FakeHA()
+        server = HeartbeatRockServer()
+        changed = asyncio.Event()
+        original_heartbeat = bridge.HEARTBEAT_SECONDS
+        original_pacing = bridge.FRAME_PACING_SECONDS
+
+        async def spam_events():
+            while True:
+                changed.set()
+                await asyncio.sleep(0.001)
+
+        bridge.HEARTBEAT_SECONDS = 0.02
+        bridge.FRAME_PACING_SECONDS = 0.0
+        spinner = asyncio.create_task(spam_events())
+        try:
+            with self.assertRaises(EndSession):
+                await asyncio.wait_for(
+                    bridge._connected(ha, server, {}, changed, None, None), 2)
+        finally:
+            spinner.cancel()
+            await asyncio.gather(spinner, return_exceptions=True)
+            bridge.HEARTBEAT_SECONDS = original_heartbeat
+            bridge.FRAME_PACING_SECONDS = original_pacing
+        self.assertGreaterEqual(sum(1 for item in server.sent if item["type"] == "integration.heartbeat"), 2)
 
     def test_missing_unknown_and_unsupported_sensor_values(self):
         self.assertEqual(normalize.sensor_reading("sensor.missing", None)["quality"], "unavailable")

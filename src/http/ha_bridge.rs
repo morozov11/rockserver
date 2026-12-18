@@ -121,8 +121,21 @@ async fn run(
     let mut snapshotted = false;
     let mut revision = 0_u64;
     while let Some(result) = socket.recv().await {
-        let Ok(Message::Text(text)) = result else {
-            break;
+        let text = match result {
+            Ok(Message::Text(text)) => text,
+            Ok(Message::Ping(payload)) => {
+                if socket.send(Message::Pong(payload)).await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            Ok(Message::Pong(_)) => continue,
+            Ok(Message::Close(_)) => break,
+            Ok(Message::Binary(_)) => {
+                close(&mut socket, 1003, "unsupported_data").await;
+                break;
+            }
+            Err(_) => break,
         };
         if text.len() > MAX_FRAME_BYTES {
             close(&mut socket, 1009, "frame_too_large").await;
