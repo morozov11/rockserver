@@ -10,17 +10,20 @@ pub mod builder;
 pub mod config;
 /// Versioned bounded dashboard snapshot DTOs and contract limits.
 pub mod model;
+/// Content ETags and monotonic owner-scoped snapshot revisions.
+pub mod revision;
 /// Owner-scoped dashboard read service.
 pub mod service;
 
 pub use builder::{HaReadState, YandexReadState, build_snapshot};
 pub use config::{DashboardConfig, PC_SENSORS_ENV, PcCardSpec, default_pc_cards};
 pub use model::{
-    DASHBOARD_VERSION, DashboardSnapshot, ForecastPeriod, MAX_CONDITION_CHARS,
-    MAX_FORECAST_PERIODS, MAX_REASON_CHARS, MAX_SECTION_ITEMS, MAX_TEXT_CHARS, MAX_UNIT_CHARS,
-    SectionStatus, SensorCard, SensorFreshness, SensorQuality, SensorSection, SensorSource,
-    WeatherCurrent, WeatherSection, WeatherUnits,
+    DASHBOARD_VERSION, DashboardSnapshot, DeviceDashboardSnapshot, ForecastPeriod,
+    MAX_CONDITION_CHARS, MAX_FORECAST_PERIODS, MAX_REASON_CHARS, MAX_SECTION_ITEMS, MAX_TEXT_CHARS,
+    MAX_UNIT_CHARS, SectionStatus, SensorCard, SensorFreshness, SensorQuality, SensorSection,
+    SensorSource, WeatherCurrent, WeatherSection, WeatherUnits,
 };
+pub use revision::{DashboardRevisions, snapshot_etag};
 pub use service::DashboardService;
 
 #[cfg(test)]

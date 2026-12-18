@@ -141,6 +141,10 @@ pub(super) fn build_router(state: AppState) -> Router {
             axum::routing::get(device_catalog::search),
         )
         .route(
+            "/api/v1/device-control/dashboard",
+            axum::routing::get(dashboard::device_snapshot),
+        )
+        .route(
             "/api/v1/pairing-requests",
             axum::routing::post(pairing::create_pairing_request),
         )

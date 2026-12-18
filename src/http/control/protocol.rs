@@ -157,6 +157,21 @@ pub(super) struct HeartbeatAckPayload {
     pub(super) server_time: String,
 }
 
+/// Client request to subscribe to owner-scoped dashboard snapshot updates.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DashboardSubscribePayload {
+    #[serde(default)]
+    pub(super) if_none_match: Option<String>,
+}
+
+/// Server acknowledgement that the subscribed device already holds this snapshot.
+#[derive(Serialize)]
+pub(super) struct DashboardUnchangedPayload {
+    pub(super) revision: u64,
+    pub(super) etag: String,
+}
+
 /// Safe protocol error body.
 #[derive(Serialize)]
 pub(super) struct ProtocolErrorPayload<'a> {
@@ -335,10 +350,11 @@ pub(super) fn scope_name(scope: &DeviceControlScope) -> &'static str {
     }
 }
 
-/// Sends a formatted error envelope over the control socket when a command fails.
-pub(super) async fn send_command_error(
+/// Sends a safe protocol error envelope over the control socket.
+pub(super) async fn send_protocol_error(
     socket: &mut WebSocket,
     code: &'static str,
+    message: &'static str,
 ) -> Result<(), ()> {
     send_envelope(
         socket,
@@ -346,11 +362,19 @@ pub(super) async fn send_command_error(
         ProtocolErrorPayload {
             error: ProtocolError {
                 code,
-                message: "Device command was rejected.",
+                message,
                 request_id: Uuid::new_v4().to_string(),
                 details: Default::default(),
             },
         },
     )
     .await
+}
+
+/// Sends a formatted error envelope over the control socket when a command fails.
+pub(super) async fn send_command_error(
+    socket: &mut WebSocket,
+    code: &'static str,
+) -> Result<(), ()> {
+    send_protocol_error(socket, code, "Device command was rejected.").await
 }

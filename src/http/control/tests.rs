@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[path = "tests/dashboard.rs"]
+mod dashboard;
+#[path = "tests/dashboard_support.rs"]
+mod dashboard_support;
 #[path = "tests/state_gate.rs"]
 mod state_gate;
 #[path = "tests/support.rs"]

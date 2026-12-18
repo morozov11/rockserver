@@ -36,6 +36,10 @@ const VOICE_CAPACITY_RETRY_AFTER_SECONDS: u64 = 30;
 pub(crate) struct ControlTiming {
     pub(crate) registration_deadline: Duration,
     pub(crate) offline_ttl: Duration,
+    /// Periodic dashboard resync interval for subscribed control sockets.
+    pub(crate) dashboard_resync: Duration,
+    /// Upper bound for one background dashboard snapshot assembly.
+    pub(crate) dashboard_sync_timeout: Duration,
 }
 
 impl Default for ControlTiming {
@@ -43,6 +47,8 @@ impl Default for ControlTiming {
         Self {
             registration_deadline: Duration::from_secs(10),
             offline_ttl: Duration::from_secs(60),
+            dashboard_resync: Duration::from_secs(60),
+            dashboard_sync_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -91,6 +97,8 @@ pub(crate) struct AppState {
     pub(crate) ha_bridge: Option<Arc<dyn BridgeStore>>,
     /// Server-configurable bounded PC card mapping for dashboard snapshots.
     pub(crate) dashboard_config: DashboardConfig,
+    /// Shared owner-scoped monotonic revision tracker for device dashboard delivery.
+    pub(crate) dashboard_revisions: crate::dashboard::DashboardRevisions,
     /// Dynamic language intersection coordinator across local and remote neural services.
     pub(crate) language_intersection: Arc<crate::languages::LanguageIntersectionService>,
     pub(crate) control_timing: ControlTiming,

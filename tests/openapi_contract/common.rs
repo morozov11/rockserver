@@ -207,6 +207,21 @@ pub const DEVICE_CONTROL_FIXTURES: &[FixtureSpec] = &[
         valid: true,
     },
     FixtureSpec {
+        file: "dashboard-subscribe-client.json",
+        schema: "DashboardSubscribeMessage",
+        valid: true,
+    },
+    FixtureSpec {
+        file: "dashboard-snapshot-server.json",
+        schema: "DashboardSnapshotMessage",
+        valid: true,
+    },
+    FixtureSpec {
+        file: "dashboard-unchanged-server.json",
+        schema: "DashboardUnchangedMessage",
+        valid: true,
+    },
+    FixtureSpec {
         file: "invalid-frame-missing-message-id.json",
         schema: "ControlMessageEnvelope",
         valid: false,

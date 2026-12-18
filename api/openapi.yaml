@@ -13,8 +13,9 @@ info:
     registered by the runtime. The server-resolved `station.play_stream` dispatch, device voice
     sessions, and the two device-facing
     catalog paths (`GET /api/v1/device-control/catalog/stations` and
-    `GET /api/v1/device-control/catalog/search`) are implemented behind the RockserverBearer
-    device session.
+    `GET /api/v1/device-control/catalog/search`) and the revisioned device dashboard path
+    (`GET /api/v1/device-control/dashboard`) are implemented behind the RockserverBearer
+    device session; dashboard updates are also pushed over the authenticated control socket.
 servers:
   - url: https://rockplatform.win
   - url: http://localhost
@@ -859,6 +860,61 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
+  /api/v1/device-control/dashboard:
+    get:
+      operationId: getDeviceDashboardSnapshot
+      summary: Read the owner's revisioned Weather, PC and Home dashboard snapshot for a device
+      x-rockserver-status: implemented
+      description: >-
+        Device-facing dashboard delivery reusing the shared owner-scoped dashboard read model.
+        Authentication is the short-lived RockserverBearer device session from
+        `POST /api/v1/auth/device-session`; the server derives the owner from the active native
+        session and rejects missing, expired, revoked, or unknown sessions. No owner parameter
+        exists and unknown query parameters are rejected with 400. The response wraps snapshot v1
+        with a monotonically increasing owner-scoped `revision` (starts at 1) and a strong content
+        ETag over all semantic snapshot fields except the volatile `generated_at` timestamp. A
+        matching `If-None-Match` returns `304 Not Modified` with an empty body and the same ETag
+        and revision, so identical snapshots do not force a device redraw. Responses use explicit
+        revalidation caching (`Cache-Control: private, no-cache`) and `X-Dashboard-Revision`.
+        Payloads never include native Home Assistant or Yandex identifiers, tokens, internal URLs,
+        or secrets. Per-device admission is bounded to 20 requests burst / 60 per minute;
+        devices that cannot use the control socket may poll this endpoint with `If-None-Match`.
+      security:
+        - RockserverBearer: []
+      responses:
+        "200":
+          description: Revisioned bounded dashboard snapshot for the authenticated device owner.
+          headers:
+            Cache-Control: { schema: { type: string, example: "private, no-cache" } }
+            ETag: { schema: { type: string, example: "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"" } }
+            X-Dashboard-Revision: { schema: { type: integer, format: int64, minimum: 1 } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceDashboardSnapshot" }
+        "304":
+          description: >-
+            The supplied strong or weak If-None-Match validator (or `*`) matches the current
+            snapshot content. Empty body; ETag and X-Dashboard-Revision identify the held content.
+          headers:
+            Cache-Control: { schema: { type: string, example: "private, no-cache" } }
+            ETag: { schema: { type: string } }
+            X-Dashboard-Revision: { schema: { type: integer, format: int64, minimum: 1 } }
+        "400":
+          description: An unknown or malformed query parameter was supplied.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "429":
+          description: The authenticated device exceeded the bounded dashboard polling quota.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503":
+          description: Native-session authentication storage is temporarily unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
   /api/v1/integrations/home-assistant/connect:
     get:
       operationId: connectHomeAssistantBridge
@@ -1057,6 +1113,19 @@ paths:
         station searches terminate in `voice.command_result` with the ranked list. The public
         voice WebSocket never accepts structured commands.
 
+        Any registered owner device may subscribe to the owner-scoped dashboard with one
+        `dashboard.subscribe` message, optionally carrying `if_none_match` with the ETag of its
+        last accepted snapshot. The server computes the same shared snapshot v1 with a monotonic
+        owner-scoped `revision` and strong ETag, then pushes `dashboard.snapshot` when content
+        changed or the small `dashboard.unchanged` acknowledgement when the supplied ETag already
+        matches. The server resynchronizes subscribed connections every 60 seconds and pushes only
+        changed snapshots; snapshot assembly runs off the socket loop with one in-flight task and
+        a bounded timeout so heartbeats are never blocked. Invalid payloads answer with a
+        `protocol.error` `invalid_payload` frame and re-subscription within 1 second answers
+        `rate_limited` without closing the socket. The payload never contains native provider
+        identifiers, tokens, internal URLs, or secrets; device revocation closes the socket
+        through the existing lifecycle.
+
         Protocol major 1 is selected only when offered. Unsupported major closes with 1002 after
         `unsupported_protocol_version`; malformed JSON/schema closes with 1007 after
         `invalid_message`; a frame over 65,536 bytes or payload over 61,440 bytes closes with 1009
@@ -1100,6 +1169,7 @@ paths:
         max_command_timeout_seconds: 30
         command_idempotency_window_seconds: 86400
         max_stream_redirects: 5
+        dashboard_resync_seconds: 60
       x-websocket-client-messages:
         oneOf:
           - $ref: "#/components/schemas/ProtocolHelloMessage"
@@ -1112,6 +1182,7 @@ paths:
           - $ref: "#/components/schemas/DeviceCommandMessage"
           - $ref: "#/components/schemas/CommandAcceptedMessage"
           - $ref: "#/components/schemas/CommandResultMessage"
+          - $ref: "#/components/schemas/DashboardSubscribeMessage"
           - $ref: "#/components/schemas/VoiceCommandMessage"
           - $ref: "#/components/schemas/UnknownControlMessage"
       x-websocket-server-messages:
@@ -1127,6 +1198,8 @@ paths:
           - $ref: "#/components/schemas/DirectorySnapshotMessage"
           - $ref: "#/components/schemas/DirectoryUpsertMessage"
           - $ref: "#/components/schemas/DirectoryRemovalMessage"
+          - $ref: "#/components/schemas/DashboardSnapshotMessage"
+          - $ref: "#/components/schemas/DashboardUnchangedMessage"
           - $ref: "#/components/schemas/DeviceCommandMessage"
           - $ref: "#/components/schemas/CommandReceivedMessage"
           - $ref: "#/components/schemas/CommandAcceptedMessage"
@@ -2045,6 +2118,27 @@ components:
         weather: { $ref: "#/components/schemas/DashboardWeatherSection" }
         pc: { $ref: "#/components/schemas/DashboardSensorSection" }
         home: { $ref: "#/components/schemas/DashboardSensorSection" }
+    DeviceDashboardSnapshot:
+      type: object
+      additionalProperties: false
+      required: [revision, etag, snapshot]
+      properties:
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >-
+            Monotonically increasing owner-scoped content revision within a server process,
+            starting at 1. Identical snapshot content keeps the same revision across polls and
+            control-socket resyncs; the strong ETag remains the content validator across
+            process restarts.
+        etag:
+          type: string
+          pattern: '^"sha256:[0-9a-f]{64}"$'
+          description: >-
+            Strong content ETag over all semantic snapshot fields except the volatile
+            `generated_at` timestamp; identical to the HTTP ETag header and safe for If-None-Match.
+        snapshot: { $ref: "#/components/schemas/DashboardSnapshot" }
     DashboardSectionStatus:
       type: string
       enum: [fresh, stale, unavailable]
@@ -3441,6 +3535,32 @@ components:
         directory_revision: { type: integer, format: int64, minimum: 1 }
         device_id: { type: string, format: uuid }
         reason: { type: string, enum: [revoked, no_longer_permitted, removed] }
+    DashboardSubscribePayload:
+      type: object
+      additionalProperties: false
+      properties:
+        if_none_match:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 128
+          description: >-
+            Optional ASCII-printable strong or weak ETag of the device's last accepted snapshot.
+            When it matches current content the server answers `dashboard.unchanged` instead of
+            resending the snapshot. Unknown fields and non-printable or over-long values are
+            rejected with a `protocol.error` `invalid_payload` frame.
+      description: >-
+        Empty object subscribes with no prior validator and immediately receives the current
+        full snapshot.
+    DashboardUnchangedPayload:
+      type: object
+      additionalProperties: false
+      required: [revision, etag]
+      properties:
+        revision: { type: integer, format: int64, minimum: 1 }
+        etag: { type: string, pattern: '^"sha256:[0-9a-f]{64}"$' }
+      description: >-
+        Emitted instead of a snapshot when content is identical to the device's accepted ETag;
+        carries no snapshot body, so the device performs no redraw.
     ProtocolErrorPayload:
       type: object
       additionalProperties: true
@@ -3555,6 +3675,27 @@ components:
           properties:
             type: { const: directory.removed }
             payload: { $ref: "#/components/schemas/DirectoryRemovalPayload" }
+    DashboardSubscribeMessage:
+      allOf:
+        - $ref: "#/components/schemas/ControlMessageEnvelope"
+        - type: object
+          properties:
+            type: { const: dashboard.subscribe }
+            payload: { $ref: "#/components/schemas/DashboardSubscribePayload" }
+    DashboardSnapshotMessage:
+      allOf:
+        - $ref: "#/components/schemas/ControlMessageEnvelope"
+        - type: object
+          properties:
+            type: { const: dashboard.snapshot }
+            payload: { $ref: "#/components/schemas/DeviceDashboardSnapshot" }
+    DashboardUnchangedMessage:
+      allOf:
+        - $ref: "#/components/schemas/ControlMessageEnvelope"
+        - type: object
+          properties:
+            type: { const: dashboard.unchanged }
+            payload: { $ref: "#/components/schemas/DashboardUnchangedPayload" }
     DeviceCommandMessage:
       allOf:
         - $ref: "#/components/schemas/ControlMessageEnvelope"
@@ -3736,6 +3877,9 @@ components:
                   - directory.snapshot
                   - directory.upsert
                   - directory.removed
+                  - dashboard.subscribe
+                  - dashboard.snapshot
+                  - dashboard.unchanged
                   - device.command
                   - command.received
                   - command.accepted

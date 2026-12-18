@@ -97,6 +97,7 @@ pub(super) fn app(
         .with_control_timing(ControlTiming {
             registration_deadline: Duration::from_millis(100),
             offline_ttl: ttl,
+            ..ControlTiming::default()
         })
         .build()
 }

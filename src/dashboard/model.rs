@@ -91,6 +91,22 @@ pub struct DashboardSnapshot {
     pub home: SensorSection,
 }
 
+/// Revisioned device-facing dashboard envelope shared by HTTP and the control socket.
+///
+/// `revision` increases monotonically per owner within a server process whenever the snapshot
+/// content changes; identical content keeps the same revision and strong `etag`. The ETag
+/// excludes the volatile `generated_at` timestamp so re-reading identical data stays
+/// idempotent across polls, resyncs, and server restarts.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct DeviceDashboardSnapshot {
+    /// Monotonically increasing owner-scoped content revision; starts at `1`.
+    pub revision: u64,
+    /// Strong content ETag formatted as `"sha256:<hex>"`, safe to send as `If-None-Match`.
+    pub etag: String,
+    /// Complete bounded dashboard snapshot v1.
+    pub snapshot: DashboardSnapshot,
+}
+
 /// Weather section with independent current and forecast freshness.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct WeatherSection {

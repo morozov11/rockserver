@@ -12,9 +12,9 @@ use crate::common::{
 };
 
 use super::flows::{
-    assert_command_flow_correlation, assert_error_replies_and_semantic_rejection,
-    assert_registration_and_ha_projections, assert_revision_flows,
-    assert_runtime_state_directory_projection,
+    assert_command_flow_correlation, assert_dashboard_delivery_flow,
+    assert_error_replies_and_semantic_rejection, assert_registration_and_ha_projections,
+    assert_revision_flows, assert_runtime_state_directory_projection,
 };
 
 #[test]
@@ -77,7 +77,7 @@ fn device_control_v1_golden_fixtures_match_schemas_and_flows() {
         .collect();
     assert_eq!(
         message_ids.len(),
-        34,
+        37,
         "message IDs must be distinct across the v1 flows"
     );
 
@@ -86,4 +86,5 @@ fn device_control_v1_golden_fixtures_match_schemas_and_flows() {
     assert_error_replies_and_semantic_rejection();
     assert_registration_and_ha_projections();
     assert_runtime_state_directory_projection();
+    assert_dashboard_delivery_flow();
 }

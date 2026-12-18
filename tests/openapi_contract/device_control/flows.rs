@@ -213,6 +213,39 @@ pub(super) fn assert_registration_and_ha_projections() {
     );
 }
 
+/// Verifies the device dashboard subscribe, revisioned snapshot, and unchanged fixtures agree.
+pub(super) fn assert_dashboard_delivery_flow() {
+    let subscribe = load_fixture("dashboard-subscribe-client.json");
+    assert!(
+        subscribe["payload"].get("if_none_match").is_none(),
+        "the initial subscription fixture starts without a prior validator"
+    );
+    let snapshot = load_fixture("dashboard-snapshot-server.json");
+    let unchanged = load_fixture("dashboard-unchanged-server.json");
+    assert_eq!(
+        fixture_at(&snapshot, "/payload/etag"),
+        fixture_at(&unchanged, "/payload/etag"),
+        "unchanged acknowledgements must repeat the accepted strong ETag"
+    );
+    assert_eq!(
+        fixture_at(&snapshot, "/payload/revision"),
+        fixture_at(&unchanged, "/payload/revision"),
+        "unchanged acknowledgements must repeat the accepted revision"
+    );
+    assert!(fixture_at(&snapshot, "/payload/revision").as_i64().unwrap() >= 1);
+    assert!(
+        unchanged["payload"].get("snapshot").is_none(),
+        "unchanged acknowledgements must not carry a snapshot body"
+    );
+    assert!(
+        snapshot
+            .pointer("/payload/snapshot/version")
+            .and_then(serde_json::Value::as_i64)
+            == Some(rockserver::dashboard::DASHBOARD_VERSION.into()),
+        "device snapshot fixture must carry the current dashboard contract version"
+    );
+}
+
 /// Verifies the owner-scoped runtime_state projection in directory snapshot and upsert fixtures.
 pub(super) fn assert_runtime_state_directory_projection() {
     // RS-8: the owner-scoped runtime_state projection rides the ordinary directory snapshot

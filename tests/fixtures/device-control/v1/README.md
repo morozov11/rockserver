@@ -45,6 +45,9 @@ unless their schema below is an explicitly source-neutral projection component.
 | `offline-target-error-server.json` | server → client | `ProtocolErrorMessage` | valid, semantic `target_offline` | structured offline reply. |
 | `missing-surface-command-server.json` | server → ESP32 | `DeviceCommandMessage` | valid, semantic `capability_not_supported` | undeclared display surface is rejected. |
 | `missing-surface-error-server.json` | server → controller | `ProtocolErrorMessage` | valid, semantic `capability_not_supported` | structured missing-surface reply. |
+| `dashboard-subscribe-client.json` | client → server | `DashboardSubscribeMessage` | valid | initial owner-scoped dashboard subscription without a prior validator. |
+| `dashboard-snapshot-server.json` | server → client | `DashboardSnapshotMessage` | valid | revisioned `DeviceDashboardSnapshot` carrying one bounded dashboard snapshot v1 with strong content ETag. |
+| `dashboard-unchanged-server.json` | server → client | `DashboardUnchangedMessage` | valid, idempotent unchanged acknowledgement | repeats the accepted revision/ETag without resending the snapshot body. |
 | `invalid-frame-missing-message-id.json` | client → server | `ControlMessageEnvelope` | intentionally schema-invalid | required `message_id` is missing. |
 
 Semantic outcomes are intentionally represented by schema-valid request/event

@@ -30,6 +30,8 @@ use super::{
     transport::{error_response, request_id, retry_after, unauthorized_response, with_request_id},
 };
 
+#[path = "control/dashboard.rs"]
+mod dashboard;
 #[path = "control/protocol.rs"]
 mod protocol;
 #[path = "control/state.rs"]
@@ -303,7 +305,14 @@ async fn run(mut socket: WebSocket, principal: DeviceControlPrincipal, runtime: 
     // A controller-only device publishes no runtime facts. A player/controller hybrid still must
     // establish a full state before heartbeats, exactly like every other fact-publishing device.
     let mut needs_full_state = requires_full_state(&manifest.roles);
+    let (dashboard_sender, mut dashboard_completions) = dashboard::completion_channel();
+    let mut dashboard_session = dashboard::DashboardSession::new(
+        timing.dashboard_resync,
+        timing.dashboard_sync_timeout,
+        dashboard_sender,
+    );
     loop {
+        let dashboard_deadline = dashboard_session.next_deadline();
         tokio::select! {
             _ = shutdown.recv() => { let _ = socket.send(Message::Close(Some(CloseFrame { code: 1001, reason: "server_shutdown".into() }))).await; break; }
             _ = tokio::time::sleep_until(last_seen + timing.offline_ttl) => { reason = DisconnectReason::HeartbeatExpired; let _ = protocol_close(&mut socket, "heartbeat_expired", 1008).await; break; }
@@ -329,6 +338,11 @@ async fn run(mut socket: WebSocket, principal: DeviceControlPrincipal, runtime: 
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = protocol_close(&mut socket, "directory_resync_required", 1008).await; break; }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
+            _ = dashboard::sleep_until(dashboard_deadline) => dashboard_session.refresh(&directory_state, principal.user_id),
+            completion = dashboard_completions.recv() => match completion {
+                Some(completion) => if dashboard_session.complete(&mut socket, completion).await.is_err() { break; },
+                None => break,
             },
             completion = ingest_rx.recv() => match completion {
                 Some(completion) => {
@@ -428,6 +442,7 @@ async fn run(mut socket: WebSocket, principal: DeviceControlPrincipal, runtime: 
                             Ok(result) => if let Err(error) = commands.result(&registry, store.as_ref(), principal.user_id, principal.device_id, connection_id, result).await { let _ = send_command_error(&mut socket, error.code).await; },
                             Err(_) => { let _ = send_command_error(&mut socket, "invalid_payload").await; }
                         },
+                        "dashboard.subscribe" => dashboard_session.subscribe(&mut socket, envelope.payload, &directory_state, principal.user_id).await,
                         // Input form 3 (owner decision 8): a device may submit an
                         // already-structured voice command over its authenticated
                         // control channel; the public voice WebSocket never accepts

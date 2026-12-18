@@ -334,6 +334,7 @@ impl RouterBuilder {
             dashboard_config: self
                 .dashboard_config
                 .unwrap_or_else(DashboardConfig::from_env),
+            dashboard_revisions: crate::dashboard::DashboardRevisions::default(),
             language_intersection,
             control_timing: self.control_timing,
             relay: self.relay,
