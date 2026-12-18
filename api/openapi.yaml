@@ -893,6 +893,31 @@ paths:
         "101": { description: Authenticated WebSocket upgrade. }
         "401": { $ref: "#/components/responses/AuthenticationRequired" }
         "503": { description: Integration storage is unavailable. }
+  /api/v1/browser/dashboard:
+    get:
+      operationId: getBrowserDashboardSnapshot
+      summary: Read the signed-in owner's normalized Weather, PC and Home dashboard snapshot
+      x-rockserver-status: implemented
+      description: >-
+        Requires the trusted first-party proxy and an active browser cookie. Returns a versioned,
+        bounded snapshot for the authenticated owner only: weather from the approved Home Assistant
+        weather entity, at most eight PC cards from the server-configured Glances subset, and at
+        most eight approved Home Assistant and Yandex Smart Home cards. Every card carries an
+        approved source and human-readable source_label; cross-source duplicates are resolved
+        deterministically without losing the winning source. Revoked or disconnected integrations
+        and missing observations produce explicit stale/unavailable states with null values rather
+        than fabricated zeros. Payloads never include native provider entity/device IDs, tokens,
+        internal URLs, or unbounded forecast/strings/card lists. Response is no-store.
+      security: [{ RockserverBrowserCookie: [] }]
+      responses:
+        "200":
+          description: Bounded normalized dashboard snapshot for the signed-in owner; no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DashboardSnapshot" }
+        "401": { description: Browser session is missing or invalid. }
+        "403": { description: Trusted proxy proof is missing. }
+        "503": { description: Account session storage is unavailable. }
   /api/v1/browser/home-assistant:
     get:
       operationId: getHomeAssistantOverview
@@ -1896,6 +1921,7 @@ components:
         humidity: { type: [number, "null"], minimum: 0, maximum: 100 }
         wind_speed: { type: [number, "null"], minimum: 0 }
         wind_speed_unit: { type: [string, "null"], enum: ["km/h", "m/s", "mph", null] }
+        precipitation_unit: { type: [string, "null"], enum: ["mm", "in", null] }
         quality: { type: string, enum: [ok, unknown, unavailable] }
         observed_at: { type: string, format: date-time }
         forecast_observed_at: { type: [string, "null"], format: date-time }
@@ -1948,6 +1974,7 @@ components:
         humidity: { type: [number, "null"] }
         wind_speed: { type: [number, "null"] }
         wind_speed_unit: { type: [string, "null"] }
+        precipitation_unit: { type: [string, "null"], enum: ["mm", "in", null] }
         quality: { type: string, enum: [ok, unknown, unavailable] }
         observed_at: { type: string, format: date-time }
         forecast_observed_at: { type: [string, "null"], format: date-time }
@@ -2008,6 +2035,105 @@ components:
       required: [credential]
       properties:
         credential: { type: string, pattern: "^ha1\\.[0-9a-f]{64}$" }
+    DashboardSnapshot:
+      type: object
+      additionalProperties: false
+      required: [version, generated_at, weather, pc, home]
+      properties:
+        version: { type: integer, const: 1 }
+        generated_at: { type: string, format: date-time }
+        weather: { $ref: "#/components/schemas/DashboardWeatherSection" }
+        pc: { $ref: "#/components/schemas/DashboardSensorSection" }
+        home: { $ref: "#/components/schemas/DashboardSensorSection" }
+    DashboardSectionStatus:
+      type: string
+      enum: [fresh, stale, unavailable]
+    DashboardSensorQuality:
+      type: string
+      enum: [ok, unknown, unavailable]
+    DashboardSensorFreshness:
+      type: string
+      enum: [fresh, stale, unavailable]
+    DashboardSensorSource:
+      type: string
+      enum: [home_assistant, yandex_smart_home]
+    DashboardWeatherUnits:
+      type: object
+      additionalProperties: false
+      required: [temperature, humidity, wind_speed, precipitation]
+      properties:
+        temperature: { type: [string, "null"], enum: ["°C", "°F", null], maxLength: 16 }
+        humidity: { type: [string, "null"], enum: ["%", null], maxLength: 16 }
+        wind_speed: { type: [string, "null"], enum: ["km/h", "m/s", "mph", null], maxLength: 16 }
+        precipitation: { type: [string, "null"], enum: ["mm", "in", null], maxLength: 16 }
+    DashboardWeatherCurrent:
+      type: object
+      additionalProperties: false
+      required: [condition, temperature, humidity, wind_speed, observed_at]
+      properties:
+        condition: { type: [string, "null"], maxLength: 64 }
+        temperature: { type: [number, "null"] }
+        humidity: { type: [number, "null"], minimum: 0, maximum: 100 }
+        wind_speed: { type: [number, "null"], minimum: 0 }
+        observed_at: { type: string, format: date-time }
+    DashboardForecastPeriod:
+      type: object
+      additionalProperties: false
+      required: [datetime, condition, temperature, templow, precipitation]
+      properties:
+        datetime: { type: string, format: date-time, maxLength: 64 }
+        condition: { type: [string, "null"], maxLength: 64 }
+        temperature: { type: [number, "null"] }
+        templow: { type: [number, "null"] }
+        precipitation: { type: [number, "null"] }
+    DashboardWeatherSection:
+      type: object
+      additionalProperties: false
+      required: [status, updated_at, forecast_status, units, current, forecast]
+      properties:
+        status: { $ref: "#/components/schemas/DashboardSectionStatus" }
+        updated_at: { type: [string, "null"], format: date-time }
+        reason: { type: string, minLength: 1, maxLength: 64 }
+        forecast_status: { $ref: "#/components/schemas/DashboardSectionStatus" }
+        units: { $ref: "#/components/schemas/DashboardWeatherUnits" }
+        current:
+          oneOf:
+            - { type: "null" }
+            - { $ref: "#/components/schemas/DashboardWeatherCurrent" }
+        forecast:
+          type: array
+          maxItems: 3
+          items: { $ref: "#/components/schemas/DashboardForecastPeriod" }
+    DashboardSensorCard:
+      type: object
+      additionalProperties: false
+      required: [id, label, value, unit, quality, freshness, source, source_label]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^(pc\\.[a-z0-9_]+|home_assistant\\.[0-9a-f]{32}\\.[0-9a-f]{16}|yandex_smart_home\\.[0-9a-f]{16})$"
+        label: { type: string, minLength: 1, maxLength: 128 }
+        value: { type: [number, "null"] }
+        unit: { type: [string, "null"], maxLength: 16 }
+        quality: { $ref: "#/components/schemas/DashboardSensorQuality" }
+        freshness: { $ref: "#/components/schemas/DashboardSensorFreshness" }
+        source: { $ref: "#/components/schemas/DashboardSensorSource" }
+        source_label: { type: string, enum: ["Home Assistant", "Яндекс Дом"] }
+        group_label: { type: [string, "null"], minLength: 1, maxLength: 128 }
+    DashboardSensorSection:
+      type: object
+      additionalProperties: false
+      required: [status, updated_at, items]
+      properties:
+        status: { $ref: "#/components/schemas/DashboardSectionStatus" }
+        updated_at: { type: [string, "null"], format: date-time }
+        reason: { type: string, minLength: 1, maxLength: 64 }
+        items:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/DashboardSensorCard" }
     StationNowPlaying:
       type: object
       additionalProperties: false

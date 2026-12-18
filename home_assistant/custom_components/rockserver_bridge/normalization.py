@@ -35,7 +35,8 @@ def sensor_reading(entity_id, state):
             if kind == "temperature" and unit == "°F":
                 value, unit = (value - 32) * 5 / 9, "°C"
             elif (kind, unit) not in (("temperature", "°C"), ("humidity", "%"),
-                                      ("battery", "%"), ("carbon_dioxide", "ppm"),
+                                      ("battery", "%"), (None, "%"),
+                                      ("carbon_dioxide", "ppm"),
                                       ("co2", "ppm"), ("pressure", "hPa"),
                                       ("illuminance", "lx"), ("power", "W"),
                                       ("energy", "kWh"), ("voltage", "V"), ("current", "A")):
@@ -63,7 +64,8 @@ def weather_reading(entity_id, state, forecast, forecast_observed_at=None):
     if state is None or state.state in ("unknown", "unavailable"):
         return dict(entity_id=entity_id, condition=None, temperature=None,
                     temperature_unit=None, humidity=None, wind_speed=None,
-                    wind_speed_unit=None, quality="unavailable", observed_at=stamp(state.last_updated if state else None),
+                    wind_speed_unit=None, precipitation_unit=None, quality="unavailable",
+                    observed_at=stamp(state.last_updated if state else None),
                     forecast_observed_at=forecast_observed_at, forecast=[])
     attrs = state.attributes
     periods = []
@@ -83,9 +85,11 @@ def weather_reading(entity_id, state, forecast, forecast_observed_at=None):
                             precipitation=number(item.get("precipitation"))))
     temp_unit = attrs.get("temperature_unit")
     wind_unit = attrs.get("wind_speed_unit")
+    precipitation_unit = attrs.get("precipitation_unit")
     return dict(entity_id=entity_id, condition=state.state[:64], temperature=number(attrs.get("temperature")),
                 temperature_unit=temp_unit if temp_unit in ("°C", "°F") else None,
                 humidity=number(attrs.get("humidity")), wind_speed=number(attrs.get("wind_speed")),
                 wind_speed_unit=wind_unit if wind_unit in ("km/h", "m/s", "mph") else None,
+                precipitation_unit=precipitation_unit if precipitation_unit in ("mm", "in") else None,
                 quality="ok", observed_at=stamp(state.last_updated),
                 forecast_observed_at=forecast_observed_at, forecast=periods)

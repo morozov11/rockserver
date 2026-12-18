@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "generated_at": "2026-11-12T13:00:00Z",
+  "weather": {
+    "status": "unavailable",
+    "updated_at": null,
+    "reason": "home_assistant_not_connected",
+    "forecast_status": "unavailable",
+    "units": {
+      "temperature": null,
+      "humidity": null,
+      "wind_speed": null,
+      "precipitation": null
+    },
+    "current": null,
+    "forecast": []
+  },
+  "pc": {
+    "status": "unavailable",
+    "updated_at": null,
+    "reason": "home_assistant_not_connected",
+    "items": [
+      {
+        "id": "pc.cpu_usage",
+        "label": "CPU",
+        "value": null,
+        "unit": "%",
+        "quality": "unavailable",
+        "freshness": "unavailable",
+        "source": "home_assistant",
+        "source_label": "Home Assistant",
+        "group_label": "PC"
+      },
+      {
+        "id": "pc.cpu_temperature",
+        "label": "CPU temp",
+        "value": null,
+        "unit": "°C",
+        "quality": "unavailable",
+        "freshness": "unavailable",
+        "source": "home_assistant",
+        "source_label": "Home Assistant",
+        "group_label": "PC"
+      },
+      {
+        "id": "pc.gpu_temperature",
+        "label": "GPU temp",
+        "value": null,
+        "unit": "°C",
+        "quality": "unavailable",
+        "freshness": "unavailable",
+        "source": "home_assistant",
+        "source_label": "Home Assistant",
+        "group_label": "PC"
+      },
+      {
+        "id": "pc.gpu_load",
+        "label": "GPU load",
+        "value": null,
+        "unit": "%",
+        "quality": "unavailable",
+        "freshness": "unavailable",
+        "source": "home_assistant",
+        "source_label": "Home Assistant",
+        "group_label": "PC"
+      },
+      {
+        "id": "pc.memory_usage",
+        "label": "Memory",
+        "value": null,
+        "unit": "%",
+        "quality": "unavailable",
+        "freshness": "unavailable",
+        "source": "home_assistant",
+        "source_label": "Home Assistant",
+        "group_label": "PC"
+      },
+      {
+        "id": "pc.disk_usage",
+        "label": "Disk",
+        "value": null,
+        "unit": "%",
+        "quality": "unavailable",
+        "freshness": "unavailable",
+        "source": "home_assistant",
+        "source_label": "Home Assistant",
+        "group_label": "PC"
+      }
+    ]
+  },
+  "home": {
+    "status": "unavailable",
+    "updated_at": null,
+    "reason": "home_assistant_not_connected",
+    "items": []
+  }
+}

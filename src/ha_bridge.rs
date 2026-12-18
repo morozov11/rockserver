@@ -58,6 +58,8 @@ pub struct WeatherReading {
     pub humidity: Option<f64>,
     pub wind_speed: Option<f64>,
     pub wind_speed_unit: Option<String>,
+    #[serde(default)]
+    pub precipitation_unit: Option<String>,
     pub quality: ReadingQuality,
     pub observed_at: String,
     pub forecast_observed_at: Option<String>,
@@ -108,6 +110,100 @@ pub struct VisibleSensor {
     pub status: &'static str,
 }
 
+/// One owner-scoped HA sensor with its private native ID and safe public projection.
+#[derive(Clone, Debug)]
+pub struct OwnerSensor {
+    /// Native HA entity ID retained only inside server-side reads, never serialized to clients.
+    pub native_id: String,
+    /// Stable integration-scoped public ID safe for browser and device payloads.
+    pub entity_id: String,
+    /// Bounded owner-visible display name.
+    pub display_name: String,
+    /// Finite measured value; absent for unknown or unavailable observations.
+    pub value: Option<f64>,
+    /// Supported unit symbol when known.
+    pub unit: Option<String>,
+    /// Optional HA device class retained for validation only.
+    pub device_class: Option<String>,
+    /// Observation quality.
+    pub quality: ReadingQuality,
+    /// Source observation timestamp.
+    pub observed_at: String,
+    /// Server receive timestamp.
+    pub received_at: String,
+    /// Server-computed fresh/stale/unavailable status.
+    pub status: &'static str,
+}
+
+/// Shared owner-scoped HA read model used by browser projections and dashboard snapshots.
+#[derive(Clone, Debug)]
+pub struct OwnerHaRead {
+    /// Whether an active, non-revoked integration exists for the owner.
+    pub connected: bool,
+    /// Whether accepted bridge traffic arrived within the connection TTL.
+    pub online: bool,
+    /// Owner-approved native sensor IDs; browser-only policy metadata.
+    pub allowed_sensors: Vec<String>,
+    /// Owner-configured native weather entity ID; browser-only policy metadata.
+    pub weather_entity: Option<String>,
+    /// Allowlisted sensor observations with both private and public identifiers.
+    pub sensors: Vec<OwnerSensor>,
+    /// Last normalized weather observation.
+    pub weather: Option<StoredWeather>,
+}
+
+impl OwnerHaRead {
+    /// Creates the empty projection returned when no active owner integration exists.
+    pub fn disconnected() -> Self {
+        Self {
+            connected: false,
+            online: false,
+            allowed_sensors: Vec::new(),
+            weather_entity: None,
+            sensors: Vec::new(),
+            weather: None,
+        }
+    }
+
+    /// Drops private native sensor IDs for the existing browser overview DTO.
+    pub fn into_overview(self) -> BridgeOverview {
+        let Self {
+            connected,
+            online,
+            allowed_sensors,
+            weather_entity,
+            sensors,
+            weather,
+        } = self;
+        BridgeOverview {
+            connected,
+            online,
+            allowed_sensors,
+            weather_entity,
+            sensors: sensors
+                .into_iter()
+                .map(|sensor| VisibleSensor {
+                    entity_id: sensor.entity_id,
+                    display_name: sensor.display_name,
+                    value: sensor.value,
+                    unit: sensor.unit,
+                    device_class: sensor.device_class,
+                    quality: sensor.quality,
+                    observed_at: sensor.observed_at,
+                    received_at: sensor.received_at,
+                    status: sensor.status,
+                })
+                .collect(),
+            weather,
+        }
+    }
+
+    /// Consumes the read model and returns only its weather projection.
+    pub fn into_weather(self) -> Option<StoredWeather> {
+        self.weather
+    }
+}
+
 /// Account-owned HA read model, including connection and last weather observation.
 #[derive(Clone, Debug, Serialize)]
 pub struct BridgeOverview {
@@ -155,6 +251,7 @@ pub fn validate_sensors(principal: &BridgePrincipal, values: &[SensorReading]) -
                         (item.device_class.as_deref(), item.unit.as_deref()),
                         (Some("temperature"), Some("°C"))
                             | (Some("humidity" | "battery"), Some("%"))
+                            | (None, Some("%"))
                             | (Some("co2" | "carbon_dioxide"), Some("ppm"))
                             | (Some("pressure"), Some("hPa"))
                             | (Some("illuminance"), Some("lx"))
@@ -192,6 +289,10 @@ pub fn validate_weather(principal: &BridgePrincipal, value: &WeatherReading) -> 
             .wind_speed_unit
             .as_deref()
             .is_none_or(|s| matches!(s, "km/h" | "m/s" | "mph"))
+        && value
+            .precipitation_unit
+            .as_deref()
+            .is_none_or(|s| matches!(s, "mm" | "in"))
         && (value.quality == ReadingQuality::Ok
             || (value.temperature.is_none() && value.forecast.is_empty()))
         && value.forecast.iter().all(|day| {
@@ -310,6 +411,9 @@ pub trait BridgeStore: Send + Sync {
         sensors: &[String],
         weather_entity: &str,
     ) -> Result<bool, BridgeStoreError>;
+    /// Shared owner-scoped HA read model with private native sensor IDs for server-side
+    /// classification; callers must project public DTOs before exposing it to a client.
+    async fn read_owner(&self, user_id: Uuid) -> Result<OwnerHaRead, BridgeStoreError>;
     /// Changes an active owner's allowlist without replacing its credential.
     async fn update_selection(
         &self,
@@ -349,9 +453,13 @@ pub trait BridgeStore: Send + Sync {
         epoch: Uuid,
     ) -> Result<bool, BridgeStoreError>;
     /// Reads only the selected owner's last weather observation.
-    async fn read_weather(&self, user_id: Uuid) -> Result<Option<StoredWeather>, BridgeStoreError>;
+    async fn read_weather(&self, user_id: Uuid) -> Result<Option<StoredWeather>, BridgeStoreError> {
+        Ok(self.read_owner(user_id).await?.into_weather())
+    }
     /// Reads the owner-visible sensor and weather projection without native entity IDs.
-    async fn read_overview(&self, user_id: Uuid) -> Result<BridgeOverview, BridgeStoreError>;
+    async fn read_overview(&self, user_id: Uuid) -> Result<BridgeOverview, BridgeStoreError> {
+        Ok(self.read_owner(user_id).await?.into_overview())
+    }
 }
 
 #[cfg(test)]

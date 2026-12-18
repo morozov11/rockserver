@@ -48,7 +48,7 @@ enum Incoming {
     #[serde(rename = "integration.weather")]
     Weather {
         revision: u64,
-        weather: WeatherReading,
+        weather: Box<WeatherReading>,
     },
     #[serde(rename = "integration.heartbeat")]
     Heartbeat,
@@ -224,7 +224,7 @@ async fn run(
                         epoch,
                         WeatherBatch {
                             revision: next,
-                            weather,
+                            weather: *weather,
                         },
                     )
                     .await;

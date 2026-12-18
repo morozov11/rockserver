@@ -8,9 +8,13 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::{persistence::EncryptedYandexHomeToken, providers::yandex_home::YandexHomeError};
+use crate::{
+    integration_reads::{OwnerYandexHomeSource, YandexReadError, read_yandex_devices},
+    persistence::EncryptedYandexHomeToken,
+};
 
 use super::{
     account::browser_mutation_owner,
@@ -234,23 +238,8 @@ pub(super) async fn sensors(State(state): State<AppState>, headers: HeaderMap) -
     let Some(client) = state.yandex_home.as_ref() else {
         return yandex_unavailable(&request_id);
     };
-    let connection = match store.yandex_home_connection(user_id).await {
-        Ok(Some(connection)) => connection,
-        Ok(None) => {
-            return error_response(
-                StatusCode::NOT_FOUND,
-                "yandex_home_not_connected",
-                "Yandex Smart Home is not connected.",
-                &request_id,
-                json!({}),
-            );
-        }
-        Err(_) => return auth_unavailable(&request_id),
-    };
-    match client
-        .home_devices(&connection.ciphertext, &connection.nonce)
-        .await
-    {
+    let source = OwnerYandexHomeSource::new(store.clone(), Arc::clone(client));
+    match read_yandex_devices(&source, user_id).await {
         Ok(devices) => {
             let mut flat_sensors = Vec::new();
             let mut devices_dto = Vec::new();
@@ -300,17 +289,22 @@ pub(super) async fn sensors(State(state): State<AppState>, headers: HeaderMap) -
                 &request_id,
             ))
         }
-        Err(YandexHomeError::AuthorizationRejected | YandexHomeError::StoredTokenInvalid) => {
-            let _ = store.revoke_yandex_home_connection(user_id).await;
-            error_response(
-                StatusCode::CONFLICT,
-                "yandex_home_reconnect_required",
-                "Reconnect Yandex Smart Home to refresh access.",
-                &request_id,
-                json!({}),
-            )
-        }
-        Err(_) => error_response(
+        Err(YandexReadError::NotConnected) => error_response(
+            StatusCode::NOT_FOUND,
+            "yandex_home_not_connected",
+            "Yandex Smart Home is not connected.",
+            &request_id,
+            json!({}),
+        ),
+        Err(YandexReadError::ReconnectRequired) => error_response(
+            StatusCode::CONFLICT,
+            "yandex_home_reconnect_required",
+            "Reconnect Yandex Smart Home to refresh access.",
+            &request_id,
+            json!({}),
+        ),
+        Err(YandexReadError::StorageUnavailable) => auth_unavailable(&request_id),
+        Err(YandexReadError::UpstreamUnavailable) => error_response(
             StatusCode::BAD_GATEWAY,
             "yandex_home_unavailable",
             "Yandex Smart Home is temporarily unavailable.",

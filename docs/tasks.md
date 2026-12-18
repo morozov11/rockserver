@@ -1,5 +1,13 @@
 # Task log
 
+## DASH-01 Shared dashboard read model - 2026-12-18
+
+- Goal: provide a deterministic, bounded, owner-scoped normalized snapshot read model for Weather, PC and Home, reusing shared HA/Yandex reads and preserving source attribution, allowlist, revocation and stale rules.
+- Scope: new `src/dashboard/` module (model, config, builder with card/util submodules, service, tests); new `src/integration_reads.rs` shared owner reads; `src/ha_bridge.rs` shared `OwnerHaRead`/`read_owner` + optional `precipitation_unit` + `%` usage validation; `src/persistence/ha_bridge_postgres.rs` shared owner read; browser HA/Yandex handlers switched to shared reads; new owner browser endpoint `GET /api/v1/browser/dashboard` with state/config/route wiring; Python `normalization.py` `%` sensor support and tests; OpenAPI `DashboardSnapshot` schemas/path + fixtures `tests/fixtures/dashboard/v1/` and contract test; docs/env example.
+- Result: snapshot v1 has top-level `weather`/`pc`/`home` with per-section `status`/`updated_at`/optional `reason`, weather current + 3 bounded forecast periods with explicit units and `forecast_status`, <=8 cards per PC/Home section, bounded labels/units/numbers, required `source`/`source_label`, optional `group_label`, stable public IDs and no native provider IDs/secrets. Default PC cards are the six plan Glances metrics, server-configurable through `ROCKSERVER_DASHBOARD_PC_SENSORS`; missing/unavailable values stay null with explicit quality/freshness and section reasons. Mixed HA+Yandex duplicates resolve deterministically by freshness/quality/source priority and retain the winner's source attribution. Tests cover fresh/stale/unavailable/partial/empty/foreign-owner/over-limit/mixed-source and serialized size independence from total HA entities; OpenAPI fixtures validate fresh/stale/unavailable snapshots and reject native entity IDs.
+- Checks: `cargo fmt --check` clean; strict `cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test` green (347 lib + all integration suites, 31 gated PostgreSQL tests ignored); Python `unittest` 6/6; `git diff --check` clean; no secrets in diff/logs.
+- Status: implemented and uncommitted on `feature/esp32-dashboards`; live production allowlist still has only the three temperature Glances sensors, so operator must update it to the six default PC entities and sync updated `normalization.py` to HA after deployment for fresh percentage PC cards/precipitation units.
+
 ## DASH-00A Home Assistant bridge recovery - 2026-12-18
 
 - Goal: restore the HA -> RockServer bridge on `alex-center` and live-verify fresh weather, daily forecast and owner-selected Glances sensor delivery through the owner browser read path without logging secrets.

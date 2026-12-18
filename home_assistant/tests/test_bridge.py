@@ -192,6 +192,22 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         unsupported = State("12", {"device_class": "pressure", "unit_of_measurement": "psi"})
         self.assertEqual(normalize.sensor_reading("sensor.x", unsupported)["quality"], "unknown")
 
+    def test_percentage_sensor_without_device_class_is_supported_without_inventing_values(self):
+        percent = normalize.sensor_reading(
+            "sensor.192_168_31_77_cpu_usage",
+            State("17.4", {"unit_of_measurement": "%", "friendly_name": "CPU usage"}),
+        )
+        self.assertEqual(percent["quality"], "ok")
+        self.assertEqual(percent["value"], 17.4)
+        self.assertEqual(percent["unit"], "%")
+        self.assertIsNone(percent["device_class"])
+        unavailable = normalize.sensor_reading(
+            "sensor.192_168_31_77_memory_usage",
+            State("unavailable", {"unit_of_measurement": "%", "friendly_name": "Memory usage"}),
+        )
+        self.assertEqual(unavailable["quality"], "unavailable")
+        self.assertIsNone(unavailable["value"])
+
     async def test_visual_config_flow_accepts_only_wss_and_bridge_key(self):
         flow = config_flow.RockServerConfigFlow()
         invalid = await flow.async_step_user({"server_url": "http://homeassist/api", "credential": "ha1.invalid"})

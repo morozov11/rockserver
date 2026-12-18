@@ -13,11 +13,11 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    admin::AdminStore, auth::NativeSessionResolver, device_control::DeviceControlStore,
-    device_control_command::CommandRouter, device_control_presence::ConnectionRegistry,
-    device_control_state::StateHub, ha_bridge::BridgeStore, persistence::PostgresAccountStore,
-    personal_data::PersonalDataStore, providers::stt::SttService,
-    providers::yandex_home::YandexHomeClient, search::SearchService,
+    admin::AdminStore, auth::NativeSessionResolver, dashboard::DashboardConfig,
+    device_control::DeviceControlStore, device_control_command::CommandRouter,
+    device_control_presence::ConnectionRegistry, device_control_state::StateHub,
+    ha_bridge::BridgeStore, persistence::PostgresAccountStore, personal_data::PersonalDataStore,
+    providers::stt::SttService, providers::yandex_home::YandexHomeClient, search::SearchService,
     station_icons::IconImportCoordinator, voice::CommandInterpreter,
 };
 
@@ -89,6 +89,8 @@ pub(crate) struct AppState {
     pub(crate) yandex_home: Option<Arc<YandexHomeClient>>,
     /// Owner-bound Home Assistant integration ingress and weather read store.
     pub(crate) ha_bridge: Option<Arc<dyn BridgeStore>>,
+    /// Server-configurable bounded PC card mapping for dashboard snapshots.
+    pub(crate) dashboard_config: DashboardConfig,
     /// Dynamic language intersection coordinator across local and remote neural services.
     pub(crate) language_intersection: Arc<crate::languages::LanguageIntersectionService>,
     pub(crate) control_timing: ControlTiming,

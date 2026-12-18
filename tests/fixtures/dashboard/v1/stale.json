@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "generated_at": "2026-11-12T13:00:00Z",
+  "weather": {
+    "status": "stale",
+    "updated_at": "2026-11-12T11:00:00Z",
+    "reason": "stale_observation",
+    "forecast_status": "stale",
+    "units": {
+      "temperature": "°C",
+      "humidity": "%",
+      "wind_speed": "km/h",
+      "precipitation": "mm"
+    },
+    "current": {
+      "condition": "cloudy",
+      "temperature": 1.9,
+      "humidity": 95.0,
+      "wind_speed": 20.2,
+      "observed_at": "2026-11-12T11:00:00Z"
+    },
+    "forecast": [
+      {
+        "datetime": "2026-11-13T00:00:00Z",
+        "condition": "rainy",
+        "temperature": 2.5,
+        "templow": -0.5,
+        "precipitation": 3.25
+      }
+    ]
+  },
+  "pc": {
+    "status": "stale",
+    "updated_at": "2026-11-12T11:00:00Z",
+    "reason": "stale_observation",
+    "items": [
+      {
+        "id": "pc.cpu_usage",
+        "label": "CPU",
+        "value": 17.4,
+        "unit": "%",
+        "quality": "ok",
+        "freshness": "stale",
+        "source": "home_assistant",
+        "source_label": "Home Assistant",
+        "group_label": "PC"
+      }
+    ]
+  },
+  "home": {
+    "status": "stale",
+    "updated_at": "2026-11-12T11:00:00Z",
+    "reason": "stale_observation",
+    "items": [
+      {
+        "id": "yandex_smart_home.fa0a6fbf3b23dbae",
+        "label": "Температура",
+        "value": 21.2,
+        "unit": "°C",
+        "quality": "ok",
+        "freshness": "stale",
+        "source": "yandex_smart_home",
+        "source_label": "Яндекс Дом",
+        "group_label": "Спальня"
+      }
+    ]
+  }
+}

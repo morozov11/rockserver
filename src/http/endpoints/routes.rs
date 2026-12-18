@@ -6,7 +6,7 @@ use tracing::Level;
 
 use super::{
     account, admin_auth, admin_console, admin_metrics, auth, browser_sync, catalog, control,
-    device_catalog, directory, ha_bridge, health, languages, pairing, relay, search,
+    dashboard, device_catalog, directory, ha_bridge, health, languages, pairing, relay, search,
     state::AppState, station_icons, sync, voice, yandex_home,
 };
 
@@ -104,6 +104,10 @@ pub(super) fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/integrations/home-assistant/connect",
             axum::routing::get(ha_bridge::connect),
+        )
+        .route(
+            "/api/v1/browser/dashboard",
+            axum::routing::get(dashboard::snapshot),
         )
         .route(
             "/api/v1/browser/home-assistant/weather",

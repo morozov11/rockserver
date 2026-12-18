@@ -8,6 +8,8 @@ use axum::{
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::integration_reads::read_ha_owner;
+
 use super::super::{
     state::AppState,
     transport::{
@@ -73,8 +75,8 @@ pub(crate) async fn overview(State(state): State<AppState>, headers: HeaderMap) 
     let Some(store) = state.ha_bridge.as_ref() else {
         return unavailable(&id);
     };
-    match store.read_overview(owner).await {
-        Ok(value) => no_store_json_response(value, &id),
+    match read_ha_owner(store.as_ref(), owner).await {
+        Ok(value) => no_store_json_response(value.into_overview(), &id),
         Err(_) => unavailable(&id),
     }
 }
@@ -89,15 +91,17 @@ pub(crate) async fn weather(State(state): State<AppState>, headers: HeaderMap) -
     let Some(store) = state.ha_bridge.as_ref() else {
         return unavailable(&id);
     };
-    match store.read_weather(owner).await {
-        Ok(Some(value)) => no_store_json_response(value, &id),
-        Ok(None) => error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "weather_unavailable",
-            "Home Assistant weather is unavailable.",
-            &id,
-            json!({}),
-        ),
+    match read_ha_owner(store.as_ref(), owner).await {
+        Ok(value) => match value.into_weather() {
+            Some(value) => no_store_json_response(value, &id),
+            None => error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "weather_unavailable",
+                "Home Assistant weather is unavailable.",
+                &id,
+                json!({}),
+            ),
+        },
         Err(_) => unavailable(&id),
     }
 }

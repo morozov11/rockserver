@@ -14,6 +14,8 @@ pub mod auth;
 pub mod catalog;
 /// Service configuration loaded from the process environment.
 pub mod config;
+/// Shared owner-scoped dashboard read model for weather, PC and Home sections.
+pub mod dashboard;
 /// Transport-independent device-control protocol v1 domain types and validation.
 pub mod device_control;
 /// Authentication foundation for future device-control ingress.
@@ -32,6 +34,8 @@ pub mod grpc;
 pub mod ha_bridge;
 /// HTTP routes and transport types.
 pub mod http;
+/// Shared owner-scoped reads for Home Assistant and Yandex Smart Home data.
+pub mod integration_reads;
 /// Language definition modules and communication language resolution.
 pub mod languages;
 /// Bounded process-local metrics registry and its export.

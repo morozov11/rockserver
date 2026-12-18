@@ -2,6 +2,8 @@
 
 #[path = "openapi_contract/common.rs"]
 mod common;
+#[path = "openapi_contract/dashboard.rs"]
+mod dashboard;
 #[path = "openapi_contract/device_catalog.rs"]
 mod device_catalog;
 #[path = "openapi_contract/device_control.rs"]

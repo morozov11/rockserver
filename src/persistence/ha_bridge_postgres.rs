@@ -1,7 +1,6 @@
 //! PostgreSQL storage for account-owned Home Assistant bridge observations.
 
 use async_trait::async_trait;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::collections::HashSet;
@@ -9,8 +8,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::ha_bridge::{
-    BridgeOverview, BridgePrincipal, BridgeStore, BridgeStoreError, IngestOutcome, SensorBatch,
-    SensorReading, StoredWeather, VisibleSensor, WeatherBatch, WeatherReading, connected_status,
+    BridgePrincipal, BridgeStore, BridgeStoreError, IngestOutcome, OwnerHaRead, OwnerSensor,
+    SensorBatch, SensorReading, StoredWeather, WeatherBatch, WeatherReading, connected_status,
     forecast_status, sensor_status, weather_status,
 };
 
@@ -278,22 +277,72 @@ impl BridgeStore for PostgresHaBridgeStore {
         Ok(result.rows_affected() == 1)
     }
 
-    async fn read_weather(&self, user_id: Uuid) -> Result<Option<StoredWeather>, BridgeStoreError> {
-        let row = sqlx::query(
-            "SELECT i.id, w.reading, w.received_at, EXTRACT(EPOCH FROM (now() - i.last_ingest_at))::float8 AS lag_seconds FROM home_assistant_weather_states w \
-             JOIN home_assistant_integrations i ON i.id = w.integration_id \
-             JOIN users u ON u.id = i.user_id WHERE i.user_id = $1 AND i.revoked_at IS NULL AND u.status = 'active'"
+    async fn read_owner(&self, user_id: Uuid) -> Result<OwnerHaRead, BridgeStoreError> {
+        let integration = sqlx::query(
+            "SELECT i.id, i.allowed_sensors, i.weather_entity, EXTRACT(EPOCH FROM (now() - i.last_ingest_at))::float8 AS lag_seconds \
+             FROM home_assistant_integrations i JOIN users u ON u.id = i.user_id \
+             WHERE i.user_id = $1 AND i.revoked_at IS NULL AND u.status = 'active'"
         ).bind(user_id).fetch_optional(&self.pool).await.map_err(failed)?;
-        row.map(|row| {
-            let value: Value = row.get("reading");
+        let Some(integration) = integration else {
+            return Ok(OwnerHaRead::disconnected());
+        };
+        let integration_id: Uuid = integration.get("id");
+        let allowed: Vec<String> = integration.get("allowed_sensors");
+        let weather_entity: String = integration.get("weather_entity");
+        let lag: Option<f64> = integration.get("lag_seconds");
+        let online = lag.is_some_and(|seconds| (0.0..=60.0).contains(&seconds));
+        let now = OffsetDateTime::now_utc();
+        let rows = sqlx::query(
+            "SELECT entity_id, reading, received_at FROM home_assistant_sensor_states \
+             WHERE integration_id = $1 AND entity_id = ANY($2) ORDER BY entity_id LIMIT 128",
+        )
+        .bind(integration_id)
+        .bind(&allowed)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?;
+        let sensors = rows
+            .into_iter()
+            .map(|row| {
+                let native_id: String = row.get("entity_id");
+                let reading: SensorReading =
+                    serde_json::from_value(row.get("reading")).map_err(|_| BridgeStoreError)?;
+                let received_at: String = row.get("received_at");
+                let public_hash = Sha256::digest(native_id.as_bytes())[..8]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                let status = sensor_status(&reading, &received_at, now, online);
+                Ok(OwnerSensor {
+                    entity_id: format!(
+                        "home_assistant.{}.{}",
+                        integration_id.simple(),
+                        public_hash
+                    ),
+                    native_id,
+                    display_name: reading.display_name,
+                    value: reading.value,
+                    unit: reading.unit,
+                    device_class: reading.device_class,
+                    quality: reading.quality,
+                    observed_at: reading.observed_at,
+                    received_at,
+                    status,
+                })
+            })
+            .collect::<Result<Vec<_>, BridgeStoreError>>()?;
+        let weather = sqlx::query(
+            "SELECT reading, received_at FROM home_assistant_weather_states WHERE integration_id = $1",
+        )
+        .bind(integration_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failed)?
+        .map(|row| {
             let mut reading: WeatherReading =
-                serde_json::from_value(value).map_err(|_| BridgeStoreError)?;
-            let integration_id: Uuid = row.get("id");
+                serde_json::from_value(row.get("reading")).map_err(|_| BridgeStoreError)?;
             reading.entity_id = format!("home_assistant.{}.weather", integration_id.simple());
             let received_at: String = row.get("received_at");
-            let now = OffsetDateTime::now_utc();
-            let lag: Option<f64> = row.get("lag_seconds");
-            let online = lag.is_some_and(|seconds| (0.0..=60.0).contains(&seconds));
             let current = weather_status(&reading, &received_at, now);
             let forecast = forecast_status(&reading, now);
             Ok(StoredWeather {
@@ -304,71 +353,14 @@ impl BridgeStore for PostgresHaBridgeStore {
                 received_at,
             })
         })
-        .transpose()
-    }
-
-    async fn read_overview(&self, user_id: Uuid) -> Result<BridgeOverview, BridgeStoreError> {
-        let integration = sqlx::query(
-            "SELECT i.id, i.allowed_sensors, i.weather_entity, EXTRACT(EPOCH FROM (now() - i.last_ingest_at))::float8 AS lag_seconds \
-             FROM home_assistant_integrations i JOIN users u ON u.id = i.user_id \
-             WHERE i.user_id = $1 AND i.revoked_at IS NULL AND u.status = 'active'"
-        ).bind(user_id).fetch_optional(&self.pool).await.map_err(failed)?;
-        let Some(integration) = integration else {
-            return Ok(BridgeOverview {
-                connected: false,
-                online: false,
-                allowed_sensors: Vec::new(),
-                weather_entity: None,
-                sensors: Vec::new(),
-                weather: None,
-            });
-        };
-        let integration_id: Uuid = integration.get("id");
-        let allowed: Vec<String> = integration.get("allowed_sensors");
-        let weather_entity: String = integration.get("weather_entity");
-        let lag: Option<f64> = integration.get("lag_seconds");
-        let online = lag.is_some_and(|seconds| (0.0..=60.0).contains(&seconds));
-        let rows = sqlx::query(
-            "SELECT entity_id, reading, received_at FROM home_assistant_sensor_states \
-             WHERE integration_id = $1 AND entity_id = ANY($2) ORDER BY entity_id LIMIT 128",
-        )
-        .bind(integration_id)
-        .bind(&allowed)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(failed)?;
-        let now = OffsetDateTime::now_utc();
-        let sensors = rows
-            .into_iter()
-            .map(|row| {
-                let native_id: String = row.get("entity_id");
-                let reading: SensorReading =
-                    serde_json::from_value(row.get("reading")).map_err(|_| BridgeStoreError)?;
-                let received_at: String = row.get("received_at");
-                let short_hash = Sha256::digest(native_id.as_bytes())[..8]
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>();
-                Ok(VisibleSensor {
-                    entity_id: format!("home_assistant.{}.{}", integration_id.simple(), short_hash),
-                    display_name: reading.display_name.clone(),
-                    value: reading.value,
-                    unit: reading.unit.clone(),
-                    device_class: reading.device_class.clone(),
-                    quality: reading.quality,
-                    observed_at: reading.observed_at.clone(),
-                    status: sensor_status(&reading, &received_at, now, online),
-                    received_at,
-                })
-            })
-            .collect::<Result<Vec<_>, BridgeStoreError>>()?;
-        Ok(BridgeOverview {
+        .transpose()?;
+        Ok(OwnerHaRead {
             connected: true,
             online,
             allowed_sensors: allowed,
             weather_entity: Some(weather_entity),
             sensors,
-            weather: self.read_weather(user_id).await?,
+            weather,
         })
     }
 }

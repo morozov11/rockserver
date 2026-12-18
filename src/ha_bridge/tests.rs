@@ -53,6 +53,32 @@ fn sensors_reject_foreign_duplicate_and_misleading_values() {
 }
 
 #[test]
+fn percentage_usage_sensors_without_device_class_are_valid_but_unknown_stays_valueless() {
+    let mut owner = principal();
+    owner
+        .sensors
+        .insert("sensor.192_168_31_77_cpu_usage".to_owned());
+    let usage = SensorReading {
+        entity_id: "sensor.192_168_31_77_cpu_usage".to_owned(),
+        display_name: "CPU usage".to_owned(),
+        value: Some(17.4),
+        unit: Some("%".to_owned()),
+        device_class: None,
+        quality: ReadingQuality::Ok,
+        observed_at: "2026-11-12T12:00:00Z".to_owned(),
+    };
+    assert!(validate_sensors(&owner, std::slice::from_ref(&usage)));
+    let mut unknown = usage.clone();
+    unknown.value = None;
+    unknown.quality = ReadingQuality::Unknown;
+    assert!(validate_sensors(&owner, &[unknown]));
+    let mut invented_zero = usage;
+    invented_zero.value = Some(0.0);
+    invented_zero.quality = ReadingQuality::Unavailable;
+    assert!(!validate_sensors(&owner, &[invented_zero]));
+}
+
+#[test]
 fn weather_forecast_and_current_age_are_independent() {
     let now = OffsetDateTime::parse("2026-11-12T13:00:00Z", &Rfc3339).unwrap();
     let mut reading = WeatherReading {
@@ -63,6 +89,7 @@ fn weather_forecast_and_current_age_are_independent() {
         humidity: None,
         wind_speed: None,
         wind_speed_unit: None,
+        precipitation_unit: Some("mm".to_owned()),
         quality: ReadingQuality::Ok,
         observed_at: "2026-11-12T12:55:00Z".to_owned(),
         forecast_observed_at: Some("2026-11-12T12:10:00Z".to_owned()),

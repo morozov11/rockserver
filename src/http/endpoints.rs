@@ -35,6 +35,8 @@ mod control_auth;
 pub use control_auth::authenticate_control_ingress;
 #[path = "endpoints/builder.rs"]
 mod builder;
+#[path = "dashboard.rs"]
+mod dashboard;
 #[path = "device_catalog.rs"]
 mod device_catalog;
 #[path = "directory.rs"]

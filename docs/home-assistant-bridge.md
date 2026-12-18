@@ -99,9 +99,12 @@ restart. For the HA UI flow, the component receives the approved list
 from the RockServer welcome frame. Its normal outbound HTTPS certificate validation remains
 enabled. Weather forecast refresh uses
 `weather.get_forecasts` with daily periods at most once every 15 minutes. Current weather is read
-from the selected entity state. Unsupported sensor units, unknown/unavailable states and deleted
-entities are sent without invented numeric values. A connection loss causes a complete fresh
-snapshot after reconnect, with bounded exponential backoff and jitter.
+from the selected entity state and includes the optional validated precipitation unit. Unsupported
+sensor units, unknown/unavailable states and deleted entities are sent without invented numeric
+values. Percentage sensors (`unit_of_measurement: "%"`) with no `device_class` are accepted for
+Glances CPU/GPU/memory/disk usage entities; other unsupported unit/device-class combinations remain
+rejected as `unknown`. A connection loss causes a complete fresh snapshot after reconnect, with
+bounded exponential backoff and jitter.
 
 An authenticated first-party browser session can read
 `GET /api/v1/browser/home-assistant/weather`. `status` describes current conditions and
@@ -109,6 +112,13 @@ An authenticated first-party browser session can read
 `unavailable`; `online` becomes false after 60 seconds without accepted traffic. Clients must
 inspect these fields before displaying a value as current. The response uses a stable
 integration-scoped public entity ID rather than the HA native entity ID.
+
+An authenticated first-party browser session can also read
+`GET /api/v1/browser/dashboard`, the owner-only bounded Weather/PC/Home snapshot. It reuses the
+same HA/Yandex owner reads, keeps every card's `source`/`source_label`, and returns explicit
+`fresh`/`stale`/`unavailable` states without native provider IDs. PC cards use the server-side
+`ROCKSERVER_DASHBOARD_PC_SENSORS` mapping (default six Glances metrics); approving those entity
+IDs in the owner's HA bridge selection is a separate live operation.
 
 The account's **Devices → Home Assistant** card reads `GET /api/v1/browser/home-assistant`.
 It shows only the server-approved sensors and weather, labels stale or unavailable values, and
@@ -121,3 +131,6 @@ The custom integration is installed on `alex-center`, and the HA UI config entry
 The bridge reached the forecast step after the server acknowledged its initial snapshot. Live
 cabinet readings, daily forecast support for the chosen entity, restart/reconnect behaviour,
 credential rotation/revocation, and stale results after disconnect still need verification.
+For the dashboard PC screen, the live allowlist must include the six default Glances entities and
+the updated `normalization.py` should be installed in HA before percentage CPU/GPU/memory/disk
+entities and forecast precipitation units appear live.
