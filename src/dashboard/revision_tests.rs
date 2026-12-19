@@ -3,11 +3,14 @@
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
+use serde_json::json;
+
 use super::{DashboardRevisions, snapshot_etag};
 use crate::dashboard::builder::{HaReadState, YandexReadState, build_snapshot};
 use crate::dashboard::config::DashboardConfig;
-use crate::dashboard::model::SectionStatus;
+use crate::dashboard::model::{SectionStatus, SensorFreshness, SensorQuality};
 use crate::ha_bridge::OwnerHaRead;
+use crate::providers::yandex_home::{YandexHomeDevice, YandexSensorProperty};
 
 fn now(value: &str) -> OffsetDateTime {
     OffsetDateTime::parse(value, &Rfc3339).unwrap()
@@ -34,6 +37,66 @@ fn identical_content_keeps_etag_and_revision_across_generated_at_changes() {
     let etag = snapshot_etag(&first);
     assert_eq!(revisions.observe(owner, &etag), 1);
     assert_eq!(revisions.observe(owner, &etag), 1);
+}
+
+#[test]
+fn live_yandex_snapshot_keeps_etag_and_revision_across_read_times() {
+    let mut device = YandexHomeDevice {
+        id: "dev-1".to_owned(),
+        name: "Климат".to_owned(),
+        device_type: Some("devices.types.sensor.climate".to_owned()),
+        room_name: Some("Спальня".to_owned()),
+        properties: vec![YandexSensorProperty {
+            property_type: "devices.properties.float".to_owned(),
+            instance: "temperature".to_owned(),
+            name: "Температура".to_owned(),
+            value: json!(21.2),
+            unit: Some("°C".to_owned()),
+            formatted_value: "21.2 °C".to_owned(),
+            updated_at: Some("2020-01-01T00:00:00Z".to_owned()),
+        }],
+    };
+    let build = |generated_at: &str, device: &YandexHomeDevice| {
+        build_snapshot(
+            HaReadState::Read(Box::new(OwnerHaRead::disconnected())),
+            YandexReadState::Devices(vec![device.clone()]),
+            &DashboardConfig::default(),
+            now(generated_at),
+        )
+    };
+    // Reads more than 45 minutes apart must still produce the same semantic content:
+    // the live Yandex card stays fresh and observed metadata uses the provider's
+    // updated_at instead of the volatile server time.
+    let first = build("2026-12-18T10:00:00Z", &device);
+    let second = build("2026-12-18T11:30:00Z", &device);
+    assert_ne!(first.generated_at, second.generated_at);
+    assert_eq!(first.home.status, SectionStatus::Fresh);
+    assert_eq!(
+        first.home.updated_at.as_deref(),
+        Some("2020-01-01T00:00:00Z")
+    );
+    assert_eq!(first.home.updated_at, second.home.updated_at);
+    let card = &first.home.items[0];
+    assert_eq!(card.freshness, SensorFreshness::Fresh);
+    assert_eq!(card.quality, SensorQuality::Ok);
+    assert_eq!(card.value, Some(21.2));
+    assert_eq!(snapshot_etag(&first), snapshot_etag(&second));
+
+    let revisions = DashboardRevisions::default();
+    let owner = Uuid::new_v4();
+    let etag = snapshot_etag(&first);
+    assert_eq!(revisions.observe(owner, &etag), 1);
+    assert_eq!(revisions.observe(owner, &snapshot_etag(&second)), 1);
+
+    // Missing provider updated_at also keeps semantic timestamps absent and ETag stable.
+    device.properties[0].updated_at = None;
+    let missing_first = build("2026-12-18T10:00:00Z", &device);
+    let missing_second = build("2026-12-18T11:30:00Z", &device);
+    assert_eq!(missing_first.home.updated_at, None);
+    assert_eq!(
+        snapshot_etag(&missing_first),
+        snapshot_etag(&missing_second)
+    );
 }
 
 #[test]

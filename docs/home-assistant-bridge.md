@@ -116,7 +116,11 @@ integration-scoped public entity ID rather than the HA native entity ID.
 An authenticated first-party browser session can also read
 `GET /api/v1/browser/dashboard`, the owner-only bounded Weather/PC/Home snapshot. It reuses the
 same HA/Yandex owner reads, keeps every card's `source`/`source_label`, and returns explicit
-`fresh`/`stale`/`unavailable` states without native provider IDs. PC cards use the server-side
+`fresh`/`stale`/`unavailable` states without native provider IDs. Home Assistant cards derive
+freshness from the bridge status/observation age; Yandex Smart Home devices are fetched live by
+the server on every dashboard read, so finite numeric Yandex properties are always `fresh`/`ok`
+even when the provider's `updated_at` value-change timestamp is old (it is preserved only as
+section `updated_at` metadata, keeping ETags stable for unchanged values). PC cards use the server-side
 `ROCKSERVER_DASHBOARD_PC_SENSORS` mapping (default six Glances metrics); approving those entity
 IDs in the owner's HA bridge selection is a separate live operation.
 

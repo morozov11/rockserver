@@ -2149,9 +2149,19 @@ components:
     DashboardSensorFreshness:
       type: string
       enum: [fresh, stale, unavailable]
+      description: >-
+        Per-card freshness. Home Assistant cards reflect bridge status and observation age.
+        Yandex Smart Home cards are read live by RockServer on every snapshot, so a finite
+        numeric property returned by a successful read is always `fresh`/`ok`; the provider's
+        `updated_at` value-change timestamp is not an age cutoff and is never used to mark a
+        Yandex card `stale`. Devices may hide cards that are not fresh and OK.
     DashboardSensorSource:
       type: string
       enum: [home_assistant, yandex_smart_home]
+      description: >-
+        Card value provenance. `yandex_smart_home` values come from a live server-side
+        Yandex Smart Home read performed for each snapshot; `home_assistant` values come
+        from the owner-scoped bridge projection.
     DashboardWeatherUnits:
       type: object
       additionalProperties: false

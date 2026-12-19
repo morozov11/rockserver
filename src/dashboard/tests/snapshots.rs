@@ -2,11 +2,11 @@
 
 use super::support::{
     HOME_PUBLIC, HOME_SENSOR, OBSERVED, WEATHER_ENTITY, fixed_now, fixture, fresh_ha,
-    fresh_weather, sensor, yandex_fresh_device,
+    fresh_weather, sensor, yandex_fresh_device, yandex_property,
 };
 use crate::dashboard::builder::{HaReadState, YandexReadState, build_snapshot};
 use crate::dashboard::config::{DashboardConfig, default_pc_cards};
-use crate::dashboard::model::{SectionStatus, SensorFreshness, SensorSource};
+use crate::dashboard::model::{SectionStatus, SensorFreshness, SensorQuality, SensorSource};
 use crate::ha_bridge::{OwnerHaRead, ReadingQuality, StoredWeather, WeatherReading};
 
 #[test]
@@ -70,11 +70,11 @@ fn stale_weather_pc_and_home_retain_values_but_are_labeled_stale() {
         forecast_status: "stale",
         online: false,
     });
-    let mut device = yandex_fresh_device();
-    device.properties[0].updated_at = Some("2026-11-12T11:00:00Z".to_owned());
+    // Stale Home coverage comes from the stale HA bridge sensor/section, not from Yandex
+    // value-change timestamps: Yandex cards are fetched live and stay fresh.
     let snapshot = build_snapshot(
         HaReadState::Read(Box::new(ha)),
-        YandexReadState::Devices(vec![device]),
+        YandexReadState::NotConnected,
         &DashboardConfig::default(),
         fixed_now(),
     );
@@ -91,13 +91,114 @@ fn stale_weather_pc_and_home_retain_values_but_are_labeled_stale() {
     assert_eq!(snapshot.pc.items[0].freshness, SensorFreshness::Stale);
     assert_eq!(snapshot.pc.items[0].value, Some(17.4));
     assert_eq!(snapshot.home.status, SectionStatus::Stale);
-    assert!(
-        snapshot
-            .home
-            .items
-            .iter()
-            .all(|card| card.freshness == SensorFreshness::Stale && card.value.is_some())
+    assert_eq!(snapshot.home.reason.as_deref(), Some("stale_observation"));
+    assert_eq!(
+        snapshot.home.updated_at.as_deref(),
+        Some("2026-11-12T11:00:00Z")
     );
+    assert_eq!(snapshot.home.items.len(), 1);
+    let card = &snapshot.home.items[0];
+    assert_eq!(card.source, SensorSource::HomeAssistant);
+    assert_eq!(card.freshness, SensorFreshness::Stale);
+    assert_eq!(card.quality, SensorQuality::Ok);
+    assert_eq!(card.value, Some(21.5));
+}
+
+#[test]
+fn yandex_live_reads_stay_fresh_and_ok_regardless_of_old_or_missing_updated_at() {
+    let config = DashboardConfig::new(Vec::new());
+    let empty_ha = OwnerHaRead {
+        connected: true,
+        online: true,
+        allowed_sensors: Vec::new(),
+        weather_entity: Some(WEATHER_ENTITY.to_owned()),
+        sensors: Vec::new(),
+        weather: None,
+    };
+    let mut old_device = yandex_fresh_device();
+    old_device.properties[0].updated_at = Some("2020-01-01T00:00:00Z".to_owned());
+    let snapshot = build_snapshot(
+        HaReadState::Read(Box::new(empty_ha.clone())),
+        YandexReadState::Devices(vec![old_device]),
+        &config,
+        fixed_now(),
+    );
+    assert_eq!(snapshot.home.status, SectionStatus::Fresh);
+    assert_eq!(snapshot.home.reason, None);
+    // The old value-change timestamp is preserved as observation metadata, not replaced
+    // by the read time and not used as a stale cutoff.
+    assert_eq!(
+        snapshot.home.updated_at.as_deref(),
+        Some("2020-01-01T00:00:00Z")
+    );
+    let card = &snapshot.home.items[0];
+    assert_eq!(card.source, SensorSource::YandexSmartHome);
+    assert_eq!(card.freshness, SensorFreshness::Fresh);
+    assert_eq!(card.quality, SensorQuality::Ok);
+    assert_eq!(card.value, Some(21.2));
+
+    // Missing or malformed updated_at keeps the card fresh with no fabricated observed_at;
+    // non-numeric properties are still skipped.
+    let mut device = yandex_fresh_device();
+    device.properties[0].updated_at = None;
+    let mut invalid = yandex_property("humidity", "Влажность", 52.0, "%", Some("not-a-time"));
+    invalid.instance = "humidity_invalid".to_owned();
+    let mut non_numeric = yandex_property("battery", "Батарея", 0.0, "%", Some(OBSERVED));
+    non_numeric.value = serde_json::json!("unavailable");
+    let mut empty = yandex_property("signal", "Сигнал", 0.0, "%", Some(OBSERVED));
+    empty.value = serde_json::Value::Null;
+    let temperature = device.properties.remove(0);
+    device.properties = vec![temperature, invalid, non_numeric, empty];
+    let snapshot = build_snapshot(
+        HaReadState::Read(Box::new(empty_ha)),
+        YandexReadState::Devices(vec![device]),
+        &config,
+        fixed_now(),
+    );
+    assert_eq!(snapshot.home.status, SectionStatus::Fresh);
+    assert_eq!(snapshot.home.updated_at, None);
+    assert_eq!(snapshot.home.items.len(), 2);
+    assert!(snapshot.home.items.iter().all(|card| {
+        card.source == SensorSource::YandexSmartHome
+            && card.freshness == SensorFreshness::Fresh
+            && card.quality == SensorQuality::Ok
+            && card.value.is_some()
+    }));
+}
+
+#[test]
+fn fresh_yandex_with_stale_ha_home_sensor_reports_partial_fresh_section() {
+    let mut ha = fresh_ha();
+    for sensor in &mut ha.sensors {
+        if sensor.native_id == HOME_SENSOR {
+            sensor.status = "stale";
+            sensor.observed_at = "2026-11-12T11:00:00Z".to_owned();
+        }
+    }
+    let snapshot = build_snapshot(
+        HaReadState::Read(Box::new(ha)),
+        YandexReadState::Devices(vec![yandex_fresh_device()]),
+        &DashboardConfig::default(),
+        fixed_now(),
+    );
+    assert_eq!(snapshot.home.status, SectionStatus::Fresh);
+    assert_eq!(snapshot.home.reason.as_deref(), Some("partial_data"));
+    let ha_card = snapshot
+        .home
+        .items
+        .iter()
+        .find(|card| card.source == SensorSource::HomeAssistant)
+        .expect("stale HA home card must stay visible in the contract");
+    assert_eq!(ha_card.freshness, SensorFreshness::Stale);
+    assert_eq!(ha_card.value, Some(21.5));
+    let yandex_card = snapshot
+        .home
+        .items
+        .iter()
+        .find(|card| card.source == SensorSource::YandexSmartHome)
+        .expect("live Yandex home card must be present");
+    assert_eq!(yandex_card.freshness, SensorFreshness::Fresh);
+    assert_eq!(yandex_card.quality, SensorQuality::Ok);
 }
 
 #[test]

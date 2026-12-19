@@ -63,7 +63,15 @@ pub(super) fn home_ha_entry(sensor: &OwnerSensor) -> CardEntry {
     }
 }
 
-pub(super) fn yandex_entries(devices: &[YandexHomeDevice], now: OffsetDateTime) -> Vec<CardEntry> {
+/// Normalizes Yandex Smart Home devices returned by a live server read.
+///
+/// RockServer consults the Yandex API on every dashboard read (like the browser Yandex card),
+/// so a finite numeric property returned by that read is current regardless of the age of
+/// `property.updated_at`: freshness is always `fresh` and quality `ok`. `updated_at` records
+/// the last value change and is preserved only as `observed_at` metadata; it never marks a
+/// card stale on its own. Missing or malformed timestamps leave `observed_at` empty instead
+/// of substituting the read time, keeping snapshot ETags stable between identical reads.
+pub(super) fn yandex_entries(devices: &[YandexHomeDevice]) -> Vec<CardEntry> {
     let mut entries = Vec::new();
     for device in devices {
         for property in &device.properties {
@@ -90,7 +98,7 @@ pub(super) fn yandex_entries(devices: &[YandexHomeDevice], now: OffsetDateTime) 
                     value: round_value(Some(value)),
                     unit: bounded_unit(property.unit.as_deref()),
                     quality: SensorQuality::Ok,
-                    freshness: observed_freshness(updated_at.as_deref(), now),
+                    freshness: SensorFreshness::Fresh,
                     source: SensorSource::YandexSmartHome,
                     source_label: SensorSource::YandexSmartHome.label().to_owned(),
                     group_label: group,
@@ -251,18 +259,6 @@ fn normalize_value(
             SensorQuality::Unavailable,
             SensorFreshness::Unavailable,
         ),
-    }
-}
-
-fn observed_freshness(updated_at: Option<&str>, now: OffsetDateTime) -> SensorFreshness {
-    let Some(observed) = updated_at.and_then(|stamp| OffsetDateTime::parse(stamp, &Rfc3339).ok())
-    else {
-        return SensorFreshness::Stale;
-    };
-    if observed > now + time::Duration::minutes(5) || now - observed > time::Duration::minutes(45) {
-        SensorFreshness::Stale
-    } else {
-        SensorFreshness::Fresh
     }
 }
 

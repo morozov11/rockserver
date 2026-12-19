@@ -1,5 +1,12 @@
 # Task log
 
+## Dashboard Yandex freshness: live reads stay current - 2026-12-19
+
+- Goal: align RockServer snapshot Home freshness with the browser Yandex card (live read = current) and stop old `property.updated_at` values from marking Yandex cards `stale` after 45 minutes; keep ETag/revision stable and preserve stale/unavailable/mixed-source coverage without changing field names, production, HA or allowlist.
+- Scope/result: `src/dashboard/builder/cards.rs` (`yandex_entries` no longer takes `now`, emits finite numeric Yandex properties as `fresh`/`ok`, keeps valid `updated_at` only as `observed_at` metadata and uses `None` for missing/invalid timestamps; removed `observed_freshness`), `src/dashboard/builder.rs` (`build_home`/call signature), `src/dashboard/model.rs` doc, `api/openapi.yaml` freshness/source descriptions, `docs/home-assistant-bridge.md`, `tests/fixtures/dashboard/v1/stale.json` (stale HA home card), and tests in `src/dashboard/tests/snapshots.rs` + `src/dashboard/revision_tests.rs` covering old/missing/invalid Yandex timestamps, skipped non-numeric values, ETag/revision stability across read times >45 min apart, mixed fresh-Yandex/stale-HA `partial_data`, and unchanged unavailable/partial/duplicate/mixed-source cases.
+- Checks: `cargo fmt --check` clean; strict `cargo clippy --offline --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings` clean; full `cargo test --offline --target x86_64-pc-windows-msvc` green (359 lib + 4 account_cleanup + 9 deploy_security + 12 device_catalog_api + 4 device_dashboard_api + 1 logs_no_request_text_api + 21 openapi_contract + 9 personal_sync_api + 12 search_api + 8 search_eval + 6 voice_command_api + 22 voice_stream_api + 15 voice_stt_proxy_api; 31 gated PostgreSQL and 5 gated eval ignored); `git diff --check` clean; no secrets/tokens/native provider IDs added.
+- Status: implemented locally and uncommitted on `feature/esp32-dashboards`; not committed/pushed/deployed. Production stays `52fc516`; paired `rock-esp32` Home filtering change is also uncommitted and remains to be live-verified after the server freshness fix is deployed.
+
 ## DASH-01/02/08 post-deploy rollout and live acceptance - 2026-12-19
 
 - Goal/scope: execute the post-deploy rollout and live acceptance from `docs/dash-release-checklist.md` on the already-deployed production commit `52fc5160e9f94cf4b5f5fee893b43ce3c45be9cc` without committing/pushing, without logging secrets, and keeping ESP32 volume <= 5 % (left at 0 %); produce only docs updates after acceptance.

@@ -53,15 +53,14 @@
     "reason": "stale_observation",
     "items": [
       {
-        "id": "yandex_smart_home.fa0a6fbf3b23dbae",
-        "label": "Температура",
-        "value": 21.2,
+        "id": "home_assistant.00000000000000000000000000000001.aaaaaaaaaaaaaaaa",
+        "label": "Living room temperature",
+        "value": 21.5,
         "unit": "°C",
         "quality": "ok",
         "freshness": "stale",
-        "source": "yandex_smart_home",
-        "source_label": "Яндекс Дом",
-        "group_label": "Спальня"
+        "source": "home_assistant",
+        "source_label": "Home Assistant"
       }
     ]
   }

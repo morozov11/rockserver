@@ -80,7 +80,7 @@ pub fn build_snapshot(
         generated_at,
         weather: build_weather(&ha),
         pc: build_pc(&ha, config),
-        home: build_home(&ha, yandex, config, now),
+        home: build_home(&ha, yandex, config),
     }
 }
 
@@ -277,7 +277,6 @@ fn build_home(
     ha: &HaReadState,
     yandex: YandexReadState,
     config: &DashboardConfig,
-    now: OffsetDateTime,
 ) -> SensorSection {
     let ha_failed = ha_failure(ha);
     let owner = connected_ha(ha);
@@ -309,7 +308,7 @@ fn build_home(
         YandexReadState::UpstreamUnavailable => (None, Some("yandex_unavailable"), true),
     };
     if let Some(devices) = yandex_devices {
-        entries.extend(yandex_entries(&devices, now));
+        entries.extend(yandex_entries(&devices));
     }
     let mut items = deduplicate(entries);
     items.sort_by_key(|entry| sort_key(&entry.card));

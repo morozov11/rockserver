@@ -48,7 +48,9 @@ pub enum SensorQuality {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SensorFreshness {
-    /// Recent and connected observation.
+    /// Recent and connected observation. Yandex Smart Home cards are read live on every
+    /// server snapshot and stay fresh while the read returns a finite numeric value, even
+    /// when the provider's `updated_at` value-change timestamp is old.
     Fresh,
     /// Last known observation is stale or has unverifiable age.
     Stale,

@@ -1,5 +1,7 @@
 # DASH-01/02/08 + dashboard capability release checklist
 
+> 2026-12-19 note: this checklist covers the `52fc516` rollout (production currently runs it). Any later server release, including the uncommitted Yandex live-freshness fix, must be committed on top of that tree and deployed through the same OPS-001-D flow; it requires no migrations, HA or allowlist changes.
+
 **Execution result (2026-12-19):** completed against production commit
 `52fc5160e9f94cf4b5f5fee893b43ce3c45be9cc` (`status=succeeded`,
 `readiness=passed`, image `sha256:40061ef4...`, catalog `2026.08.2-mobile.1`
