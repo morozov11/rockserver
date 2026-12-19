@@ -1,5 +1,17 @@
 # DASH-01/02/08 + dashboard capability release checklist
 
+**Execution result (2026-12-19):** completed against production commit
+`52fc5160e9f94cf4b5f5fee893b43ce3c45be9cc` (`status=succeeded`,
+`readiness=passed`, image `sha256:40061ef4...`, catalog `2026.08.2-mobile.1`
+16,825). HA `normalization.py` synced and verified
+(`7ba385a4...`), owner allowlist updated without key rotation via the
+owner selection endpoint (weather + six Glances PC sensors), HA/bridge live
+fresh, and ESP32 COM6 live Weather/PC/Home verified with 0 closes/reconnects/
+protocol errors on a clean-boot 3.4-minute capture (volume 0 %). Details and
+residual items are recorded in `docs/status.md` and `rock-esp32/docs/`
+(`dash09-postdeploy-*.png` screenshots). The original planning text below is
+kept as the executed runbook.
+
 Prepared 2026-12-19 for the uncommitted follow-up on `feature/esp32-dashboards`
 (`rockserver` HEAD `b7a4cd6`, `rock-esp32` changes on the same branch). This is
 an operator checklist only: nothing here has been committed, pushed, deployed,
