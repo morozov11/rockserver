@@ -1,8 +1,8 @@
 # DASH-01/02/08 + dashboard capability release checklist
 
-> 2026-12-19 note: this checklist covers the `52fc516` rollout (production currently runs it). Any later server release, including the uncommitted Yandex live-freshness fix, must be committed on top of that tree and deployed through the same OPS-001-D flow; it requires no migrations, HA or allowlist changes.
+> 2026-12-19 note: this checklist originally covered the `52fc516` rollout. A later server release, commit `53e533b74228544c0c1f42f296919405a86afba0` (Yandex live-freshness fix), was then committed on top of that tree and deployed through the same OPS-001-D flow (`status=succeeded`, `readiness=passed`, image `sha256:6333e66183b7ed34f88074bc69fbb2688d60a41988897c02b2ef8ec4412a7fb2`); production now runs `53e533b`. That release required no migrations, HA, allowlist or credential changes. Post-deploy live result (2026-12-19 13:13-13:16 UTC): `GET /api/v1/browser/dashboard` home `status=fresh` with all eight Yandex cards `fresh`/`ok` including a `2022-12-20` provider `updated_at`; weather fresh; PC fresh/`partial_data` (GPU load/Disk stale, four fresh cards); device endpoint ETag/revision stable with `If-None-Match` -> 304; ESP32 COM6 `e489ac8` Home live screenshot `rock-esp32/docs/dash09-postdeploy-home-fresh.png` shows `Актуально` and all eight `Яндекс Дом` cards, Weather/PC/Radio/player intact, one WSS connection, resync snapshots and heartbeat ACKs, volume 0 %. Details in `docs/status.md` and `docs/tasks.md`.
 
-**Execution result (2026-12-19):** completed against production commit
+**Execution result (2026-12-19, `52fc516`):** completed against production commit
 `52fc5160e9f94cf4b5f5fee893b43ce3c45be9cc` (`status=succeeded`,
 `readiness=passed`, image `sha256:40061ef4...`, catalog `2026.08.2-mobile.1`
 16,825). HA `normalization.py` synced and verified
