@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-24
 
+## Listening history deploy `2d79bec` - 2026-12-24
+
+- **Deploy:** committed and pushed `2d79beccb786c474ac72f1851461b11162a06390` to `origin/master`; OPS-001-D deploy reported `status=succeeded`, `readiness=passed`, `image_id=sha256:3ce14b0516b40b6d4b31ba597c4ecc872c363daaa0914bea7e8fcded14439e28`, catalog `2026.08.2-mobile.1` (16 825 stations), `yandex_keys=4`. Log: `/home/rockserver/logs/deploy-2d79beccb786c474ac72f1851461b11162a06390.log`. No manual production env, HA, allowlist or credential changes were required beyond the standard OPS-001-D transfer; migration `0032_add_listening_history.sql` was applied by startup migrations.
+- **Public smoke checks:** `GET https://rockplatform.win/health/ready` returned HTTP 200 `{"status":"ok"}`; unauthenticated `GET /api/v1/browser/listening/stations` and `/api/v1/browser/listening/songs` returned HTTP 401; served bundle `assets/index-Bj5iaoYR.js` contains `/api/v1/browser/listening/songs` and the «Песни» UI label. Authenticated browser history lists and live relay title recording remain to be exercised with a real signed-in browser session/stream.
+- **Workspace:** no secrets were logged or committed; documentation-only follow-up contains this record.
+
 ## Listening history increment 2 review follow-up - 2026-12-24
 
 - **Review:** checked owner-scoped read endpoints, PostgreSQL/in-memory read semantics, strict query validation, no-store/error contracts, privacy/log guards, web paging hook and UI states, tests and documentation. No backend or core paging defects were found.

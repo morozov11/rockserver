@@ -1,5 +1,10 @@
 # Task log
 
+## Listening history release deploy `2d79bec` - 2026-12-24
+
+- Goal/scope: commit, push and deploy the relay listening-history persistence, owner-scoped browser read endpoints, «Песни» web section and review fixes to production via OPS-001-D.
+- Result: pushed `2d79beccb786c474ac72f1851461b11162a06390` to `origin/master`; deploy `status=succeeded`, `readiness=passed`, `image_id=sha256:3ce14b0516b40b6d4b31ba597c4ecc872c363daaa0914bea7e8fcded14439e28`, catalog `2026.08.2-mobile.1` (16 825 stations). Public smoke: `/health/ready` HTTP 200, unauthenticated listening endpoints HTTP 401, deployed `index-Bj5iaoYR.js` includes the new API path and «Песни» UI. No secrets logged; authenticated live-listening verification remains a manual follow-up. Status: deployed; docs-only follow-up uncommitted then pushed.
+
 ## Listening history increment 2 review follow-up - 2026-12-24
 
 - Goal/scope: review the owner-scoped listening read API and «Песни» web section for correctness, privacy, pagination, UX, test and documentation consistency; fix discovered issues; verify on alex-center.
