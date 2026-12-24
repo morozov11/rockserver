@@ -162,6 +162,20 @@ pub trait NativeSessionResolver: Send + Sync {
     ) -> Result<Option<ActiveSession>, NativeSessionLookupError>;
 }
 
+/// Resolves a hashed browser-session cookie to its active owning account.
+///
+/// Production uses [`crate::persistence::PostgresAccountStore::browser_session_user`];
+/// deterministic relay tests inject a fake implementation without weakening cookie or
+/// trusted-proxy checks in the HTTP layer.
+#[async_trait::async_trait]
+pub trait BrowserSessionResolver: Send + Sync {
+    /// Resolves one active browser session, or returns an opaque lookup failure.
+    async fn resolve_browser_session_user(
+        &self,
+        session_token_hash: &SecretHash,
+    ) -> Result<Option<Uuid>, ()>;
+}
+
 /// Hashed material required to create one short-lived native access session.
 pub struct NewSession<'a> {
     /// New session identifier.

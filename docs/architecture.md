@@ -96,6 +96,45 @@ loops.
 
 The production process requires `DATABASE_URL` and connects its PostgreSQL station, account, and administrator stores at startup. In-memory repositories are retained for isolated tests and explicit library/router construction, not as a process-startup fallback. SQL uses runtime-checked queries rather than compile-time query macros, so normal builds do not require a live database. `compose.yaml` uses a pgvector-capable PostgreSQL 18 image with development-only defaults and a healthcheck. Import and embedding backfill always require `DATABASE_URL`.
 
+The first listening-history increment persists authenticated relay listening in
+`relay_listening_sessions` (verified `user_id`, optional native `device_id`, opaque `station_id
+varchar(256)` without a catalog foreign key, server-stamped `started_at`, monotonic
+`last_activity_at`, `ended_at`, and bounded technical `end_reason`) plus
+`listening_track_observations` (closed/open ICY `StreamTitle` intervals with deterministic
+`"Artist - Title"` split and one open observation per session enforced by a partial unique
+index). The relay emits ordered `SessionStarted` (only after the first audio chunk is sent),
+30-second-max `SessionActivity` checkpoints, `TitleObserved`/`TitleExpired` (120-second stale
+window aligned with metadata freshness, refreshed by repeated identical titles), and `SessionEnded` (client disconnect, upstream error,
+one-hour lifetime, cancellation/server interruption) through a bounded 1024-event queue written
+by one background task; queue overflow and database errors never block audio and are counted in
+`listening_events_total`, `listening_events_dropped_total`, and
+`listening_record_errors_total`. Startup and periodic maintenance close stuck active sessions as
+`server_interrupted` at their last confirmed activity; listening history has no automatic
+retention purge (account deletion still cascades rows via foreign keys), while
+`GET /api/v1/stations/{station_id}/now-playing|events` still only
+read the process-local metadata snapshot. No public HTTP endpoint, OpenAPI shape,
+`history_records` personal-data sync, or client protocol changed; consent/opt-out, search
+history/personalization, and shared-upstream deduplication remain unimplemented.
+
+Listening-history increment 2 adds two read-only first-party browser endpoints:
+`GET /api/v1/browser/listening/stations` returns owner-scoped stations with observed song
+titles ordered by `last_observed_at DESC, station_id ASC`, and
+`GET /api/v1/browser/listening/songs` returns owner-scoped observation intervals ordered by
+`observed_from DESC, id DESC`, optionally filtered by `station_id`. Both derive the owner
+from the trusted-proxy browser cookie, validate `limit` (default 20, 1..=50) and `offset`
+(default 0, 0..=10000), reject unknown/duplicate/malformed parameters with
+`400 malformed_request`, use `limit + 1` lookahead for `has_more`, join the current catalog
+for nullable station names without changing the listening schema, and answer no-store with
+`X-Request-Id`. The read methods live on `ListeningStore`, implemented by PostgreSQL over
+the same migrated pool as the recorder and by `InMemoryListeningStore`; the HTTP handlers
+live in `src/http/browser_listening.rs` and never return or log user/device/session IDs,
+cookies, tokens, stream URLs, or raw titles. History remains limited to validated relay
+observations, ICY accuracy is approximate, repeated intervals are preserved, and no automatic
+history retention/purge is applied, while
+consent/opt-out, export, search history/personalization, and admin pages are
+not part of this increment. The web cabinet adds a separate «Песни» section with «Все мои»
+and «По станциям» paged lists using the same owner-scoped API and existing `ListFooter`.
+
 Ranking is reciprocal-rank fusion (roadmap E9, implemented 2026-12-11 and accepted as the reference by the owner's decision of 2026-12-11): four candidate branches — tags, full text, name similarity, and the versioned vector table — each keep their own ranked budget of `max((limit + offset) · 20, 200)` best stations after hard filters, stream health, and exclusions, and `score = Σ (k + 1) / (k + rank) / M` with k = 60 over the branches the query executes; a genre-only request normalizes by its single tags branch. The PostgreSQL statement fuses in SQL and Rust recomputes the published score from the same ranks through the shared function, so both repositories publish bit-identical scores in `(0, 1]`. A word and its transliterations count as one text match. The relevance threshold (0.35, uncalibrated) applies before LIMIT/OFFSET; station ID ascending is the final deterministic tie-break. A missing or incompatible embedding disables only the vector branch.
 
 The Radio Browser field selection follows the official [API usage guidance](https://docs.radio-browser.info/#using-the-api), [Station structure](https://docs.radio-browser.info/#station), [advanced search parameters](https://docs.radio-browser.info/#advanced-station-search), and [mirror discovery guidance](https://docs.radio-browser.info/#server-mirrors). RS-006 consumes `stationuuid`, `name`, `url_resolved`, `homepage`, `tags`, `languagecodes`, `countrycode`, `codec`, `bitrate`, and `lastcheckok`. The canonical UUID is the provider identity and resolved URL is the only accepted stream field. The official implementation is maintained in the [Radio Browser API repository](https://gitlab.com/radiobrowser/radiobrowser-api-rust).

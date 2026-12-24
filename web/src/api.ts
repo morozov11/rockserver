@@ -5,6 +5,9 @@ export type RegistrationOptions = { challenge_id: string; options: Omit<PublicKe
 export type AuthenticationOptions = { challenge_id: string; options: Omit<PublicKeyCredentialRequestOptions, "challenge" | "allowCredentials"> & { challenge: string; allowCredentials?: Array<PublicKeyCredentialDescriptor & { id: string }>; } };
 export type BrowserDevice = { device_id: string; device_display_name: string; device_type: string; connected_at: string; last_seen_at?: string; session_status: "active" | "inactive" };
 export type BrowserAccount = { account_display_name: string; device_limit: number; devices: BrowserDevice[]; yandex_home_connected: boolean };
+export type ListeningStationItem = { station_id: string; station_name: string | null; last_observed_at: string };
+export type ListeningSongItem = { id: string; station_id: string; station_name: string | null; raw_title: string; artist: string | null; title: string | null; observed_from: string; observed_until: string | null };
+export type ListeningPage<T> = { items: T[]; limit: number; offset: number; has_more: boolean };
 export type YandexHomeProperty = { property_type: string; instance: string; name: string; value: unknown; unit?: string; formatted_value: string; updated_at?: string };
 export type YandexHomeDevice = { id: string; name: string; device_type?: string; room_name?: string; properties: YandexHomeProperty[] };
 export type YandexHomeSensor = { device_name: string; room_name?: string; property: string; name: string; value: unknown; unit?: string; formatted_value: string; temperature?: number; updated_at?: string };
@@ -41,6 +44,15 @@ export const api = {
   authenticationVerify(payload: unknown) { return request<{ csrf_token: string }>("/api/v1/auth/passkeys/authentication/verify", { method: "POST", body: JSON.stringify(payload) }); },
   browserSession() { return request<{ account_display_name: string; csrf_token: string }>("/api/v1/auth/browser-session", { method: "POST", body: "{}" }); },
   browserAccount() { return request<BrowserAccount>("/api/v1/browser/account"); },
+  listeningStations(limit = 20, offset = 0) {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return request<ListeningPage<ListeningStationItem>>(`/api/v1/browser/listening/stations?${params}`);
+  },
+  listeningSongs({ stationId, limit = 20, offset = 0 }: { stationId?: string; limit?: number; offset?: number } = {}) {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (stationId !== undefined) params.set("station_id", stationId);
+    return request<ListeningPage<ListeningSongItem>>(`/api/v1/browser/listening/songs?${params}`);
+  },
   yandexHomeAuthorization(csrfToken: string) { return request<{ authorization_url: string }>("/api/v1/browser/yandex-home/authorize", { method: "POST", headers: { "X-CSRF-Token": csrfToken }, body: "{}" }); },
   yandexHomeSensors() { return request<YandexHomeSensorsResponse>("/api/v1/browser/yandex-home/sensors"); },
   homeAssistant() { return request<HaOverview>("/api/v1/browser/home-assistant"); },

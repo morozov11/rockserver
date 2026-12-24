@@ -38,6 +38,8 @@ pub mod http;
 pub mod integration_reads;
 /// Language definition modules and communication language resolution.
 pub mod languages;
+/// Server-side relay listening history domain, recorder, and persistence contract.
+pub mod listening;
 /// Bounded process-local metrics registry and its export.
 pub mod metrics;
 /// Deterministic prebuilt SQLite export for RockMobile's extended offline catalog.

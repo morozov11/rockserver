@@ -10,6 +10,8 @@ mod device_catalog;
 mod device_control;
 #[path = "openapi_contract/ha_bridge.rs"]
 mod ha_bridge;
+#[path = "openapi_contract/listening.rs"]
+mod listening;
 #[path = "openapi_contract/personal_sync.rs"]
 mod personal_sync;
 #[path = "openapi_contract/relay.rs"]

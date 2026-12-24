@@ -33,6 +33,9 @@ mod shared_catalog;
 #[path = "postgres_integration/personal_data.rs"]
 mod personal_data;
 
+#[path = "postgres_integration/listening.rs"]
+mod listening;
+
 #[path = "postgres_integration/search_prefilter.rs"]
 mod search_prefilter;
 

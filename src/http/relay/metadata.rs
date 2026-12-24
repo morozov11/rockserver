@@ -21,7 +21,7 @@ use super::super::{
 };
 use super::{RelayState, failure, station_access};
 
-const STALE_AFTER: Duration = Duration::from_secs(120);
+pub(super) const STALE_AFTER: Duration = Duration::from_secs(120);
 const EVENT_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Serialize)]

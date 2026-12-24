@@ -6,6 +6,7 @@ mod device_control_postgres;
 mod embedding_version;
 mod ha_bridge_postgres;
 mod import_postgres;
+mod listening_postgres;
 mod personal_data_postgres;
 mod postgres;
 mod search_postgres;
@@ -26,6 +27,7 @@ pub use embedding_version::{
 };
 pub use ha_bridge_postgres::PostgresHaBridgeStore;
 pub use import_postgres::{OwnedCatalogReplacement, PostgresImportStore};
+pub use listening_postgres::PostgresListeningStore;
 pub use personal_data_postgres::PostgresPersonalDataStore;
 pub use postgres::PostgresStationRepository;
 pub use search_postgres::{ann_branch, executed_branches};

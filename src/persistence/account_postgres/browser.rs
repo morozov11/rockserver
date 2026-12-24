@@ -227,3 +227,15 @@ impl PostgresAccountStore {
         Ok(exists)
     }
 }
+
+#[async_trait::async_trait]
+impl crate::auth::BrowserSessionResolver for PostgresAccountStore {
+    async fn resolve_browser_session_user(
+        &self,
+        session_token_hash: &SecretHash,
+    ) -> Result<Option<Uuid>, ()> {
+        self.browser_session_user(session_token_hash)
+            .await
+            .map_err(|_| ())
+    }
+}

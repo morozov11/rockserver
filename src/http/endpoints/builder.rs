@@ -66,6 +66,10 @@ pub struct RouterBuilder {
     control_timing: ControlTiming,
     relay: super::relay::RelayState,
     client_limits: Option<ClientRateLimits>,
+    browser_session_resolver: Option<Arc<dyn crate::auth::BrowserSessionResolver>>,
+    listening_store: Option<Arc<dyn crate::listening::ListeningStore>>,
+    listening_queue_capacity: usize,
+    spawn_listening_maintenance: bool,
 }
 
 impl Default for RouterBuilder {
@@ -95,6 +99,10 @@ impl Default for RouterBuilder {
             control_timing: ControlTiming::default(),
             relay: super::relay::RelayState::default(),
             client_limits: None,
+            browser_session_resolver: None,
+            listening_store: None,
+            listening_queue_capacity: crate::listening::DEFAULT_EVENT_QUEUE_CAPACITY,
+            spawn_listening_maintenance: false,
         }
     }
 }
@@ -166,7 +174,56 @@ impl RouterBuilder {
         self.ha_bridge = Some(Arc::new(PostgresHaBridgeStore::from_pool(
             account_store.pool(),
         )));
+        self.listening_store = Some(Arc::new(
+            crate::persistence::PostgresListeningStore::from_pool(account_store.pool()),
+        ));
+        self.spawn_listening_maintenance = true;
+        self.browser_session_resolver = Some(Arc::new(account_store.clone()));
         self.account_store = Some(account_store);
+        self
+    }
+
+    /// Sets the browser-session resolver used by relay authentication.
+    ///
+    /// Production derives this from the account store; deterministic integration tests may
+    /// inject a fake while trusted-proxy and cookie-hash checks remain in the relay layer.
+    pub fn with_browser_session_resolver(
+        mut self,
+        resolver: Arc<dyn crate::auth::BrowserSessionResolver>,
+    ) -> Self {
+        self.browser_session_resolver = Some(resolver);
+        self
+    }
+
+    /// Sets the listening-history store recorded by authenticated relay streams.
+    ///
+    /// Isolated tests inject [`crate::listening::InMemoryListeningStore`] or a failing fake;
+    /// production derives PostgreSQL persistence from the account store pool.
+    pub fn with_listening_store(
+        mut self,
+        store: Arc<dyn crate::listening::ListeningStore>,
+    ) -> Self {
+        self.listening_store = Some(store);
+        self
+    }
+
+    /// Overrides the bounded listening-history event queue capacity, primarily for tests.
+    pub fn with_listening_queue_capacity(mut self, capacity: usize) -> Self {
+        self.listening_queue_capacity = capacity.max(1);
+        self
+    }
+
+    /// Overrides the relayed stream connection lifetime, primarily for deterministic tests.
+    pub fn with_relay_stream_lifetime(mut self, lifetime: Duration) -> Self {
+        self.relay.stream_lifetime = lifetime;
+        self
+    }
+
+    /// Allows validated loopback upstreams for local relay integration tests only.
+    ///
+    /// Production builders leave this disabled; destination SSRF checks remain active.
+    pub fn with_relay_loopback(mut self, allow_loopback: bool) -> Self {
+        self.relay.allow_loopback = allow_loopback;
         self
     }
 
@@ -308,6 +365,22 @@ impl RouterBuilder {
             )
         });
 
+        let metrics = crate::metrics::Registry::global();
+        let listening_store = self.listening_store.clone();
+        let listening = match self.listening_store {
+            Some(store) => {
+                if self.spawn_listening_maintenance {
+                    crate::listening::spawn_maintenance(Arc::clone(&store));
+                }
+                crate::listening::ListeningRecorder::spawn(
+                    store,
+                    self.listening_queue_capacity,
+                    Arc::clone(&metrics),
+                )
+            }
+            None => crate::listening::ListeningRecorder::noop(metrics),
+        };
+
         AppState {
             search_service,
             stt_service: self.stt_service,
@@ -338,6 +411,9 @@ impl RouterBuilder {
             language_intersection,
             control_timing: self.control_timing,
             relay: self.relay,
+            listening,
+            listening_store,
+            browser_session_resolver: self.browser_session_resolver,
         }
     }
 

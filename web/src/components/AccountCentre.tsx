@@ -7,6 +7,7 @@ import { useVoiceSearch } from "../useVoiceSearch";
 import { Header } from "./Header";
 import { SidebarNav, type NavTab } from "./SidebarNav";
 import { StationsView } from "./StationsView";
+import { ListeningSongsView } from "./ListeningSongsView";
 import type { ListPaging } from "./ListFooter";
 import { VoiceSearchPanel } from "./VoiceSearchPanel";
 import { HardwareHud, type JustConnected } from "./HardwareHud";
@@ -452,6 +453,8 @@ export function AccountCentre({
               />
               <HomeAssistantCard csrf={csrf} />
             </div>
+          ) : activeTab === "songs" ? (
+            <ListeningSongsView />
           ) : (
             <>
               {activeTab === "stations" && (

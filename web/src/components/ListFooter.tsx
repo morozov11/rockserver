@@ -24,7 +24,14 @@ export interface ListPaging {
  * states. Re-observing after each applied portion keeps a still-visible
  * sentinel loading the next one.
  */
-export function ListFooter({ paging }: { paging: ListPaging }) {
+export function ListFooter({
+  paging,
+  loadingLabel = "Загрузка станций…",
+}: {
+  paging: ListPaging;
+  /** Optional subject-specific loading line; catalog keeps the default copy. */
+  loadingLabel?: string;
+}) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   // Keeps the observer effect free of callback identity while calls stay current.
   const loadMoreRef = useRef(paging.onLoadMore);
@@ -51,7 +58,7 @@ export function ListFooter({ paging }: { paging: ListPaging }) {
         {paging.loadingMore && (
           <p class="list-footer-loading">
             <span class="list-spinner" aria-hidden="true" />
-            Загрузка станций…
+            {loadingLabel}
           </p>
         )}
         {!paging.loadingMore && paging.error && (

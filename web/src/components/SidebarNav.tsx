@@ -1,6 +1,6 @@
-export type NavTab = "stations" | "favorites" | "history" | "devices";
+export type NavTab = "stations" | "favorites" | "history" | "songs" | "devices";
 
-/** Navigation between the four cabinet sections. */
+/** Navigation between the five cabinet sections. */
 export function SidebarNav({
   activeTab,
   onTabChange,
@@ -37,6 +37,15 @@ export function SidebarNav({
           >
             <span class="nav-icon" aria-hidden="true">⏱</span>
             <span class="nav-label">История</span>
+          </button>
+
+          <button
+            type="button"
+            class={`nav-link-btn ${activeTab === "songs" ? "active" : ""}`}
+            onClick={() => onTabChange("songs")}
+          >
+            <span class="nav-icon" aria-hidden="true">♪</span>
+            <span class="nav-label">Песни</span>
           </button>
 
           <button

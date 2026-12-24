@@ -46,11 +46,15 @@ const stage9Provider = process.argv.includes("--stage9-provider");
 const stage9RateLimited = process.argv.includes("--stage9-429");
 const stage9Drop = process.argv.includes("--stage9-drop");
 const stage9Late = process.argv.includes("--stage9-late");
-const stage8 = process.argv.includes("--stage8") || stage9;
+const stage10 = process.argv.includes("--stage10");
+const stage10Empty = process.argv.includes("--stage10-empty");
+const stage10PageFail = process.argv.includes("--stage10-page-fail");
+const stage8 = process.argv.includes("--stage8") || stage9 || stage10;
 const stage8PageFail = process.argv.includes("--stage8-page-fail");
 const stage8Slow = process.argv.includes("--stage8-slow");
 let stage8SearchCalls = 0;
 let stage8PageFailures = 0;
+let stage10PageFailures = 0;
 // Pool is derived per query so a mid-flight query change is observable: any row
 // from a superseded issuance would carry the old query in its name.
 const stage8Pools = new Map();
@@ -80,6 +84,26 @@ const stage8History = Array.from({ length: 30 }, (_, i) => ({
   updated_at: `2026-10-0${(i % 9) + 1}T1${i % 10}:00:00Z`,
   metadata: { name: `Историческая волна ${i + 1}` },
 }));
+const stage10Stations = Array.from({ length: 25 }, (_, i) => ({
+  station_id: `song-st-${i + 1}`,
+  station_name: i === 4 ? null : `Песенная волна ${i + 1}`,
+  last_observed_at: `2026-10-${String((i % 20) + 1).padStart(2, "0")}T12:${String(i % 60).padStart(2, "0")}:00Z`,
+}));
+const stage10Songs = Array.from({ length: 50 }, (_, i) => {
+  const stationIndex = Math.floor(i / 2);
+  const songNumber = i + 1;
+  const hasSplit = i % 5 !== 0;
+  return {
+    id: `song-${songNumber}`,
+    station_id: `song-st-${stationIndex + 1}`,
+    station_name: stationIndex === 4 ? null : `Песенная волна ${stationIndex + 1}`,
+    raw_title: hasSplit ? `Артист ${songNumber} - Песня ${songNumber}` : `Сырой заголовок ${songNumber}`,
+    artist: hasSplit ? `Артист ${songNumber}` : null,
+    title: hasSplit ? `Песня ${songNumber}` : null,
+    observed_from: `2026-10-${String(25 - (i % 25)).padStart(2, "0")}T10:${String(i % 60).padStart(2, "0")}:00Z`,
+    observed_until: i % 2 === 0 ? null : `2026-10-${String(25 - (i % 25)).padStart(2, "0")}T10:${String(i % 60).padStart(2, "0")}:30Z`,
+  };
+});
 let approveCalls = 0;
 let searchFailures = 0;
 let deviceCalls = 0;
@@ -178,6 +202,38 @@ const server = createServer(async (request, response) => {
       request_id: "fixture", stations: page,
       total: pool.length,
       has_more: pageOffset + page.length < pool.length,
+    }));
+  }
+  if (stage10 && url.startsWith("/api/v1/browser/listening/")) {
+    const parsed = new URL(url, "http://127.0.0.1");
+    const isStations = parsed.pathname === "/api/v1/browser/listening/stations";
+    const isSongs = parsed.pathname === "/api/v1/browser/listening/songs";
+    if (!isStations && !isSongs) {
+      response.writeHead(404, { "content-type": "application/json" });
+      return response.end(jsonError("not_found"));
+    }
+    const rawLimit = Number(parsed.searchParams.get("limit") ?? 20);
+    const rawOffset = Number(parsed.searchParams.get("offset") ?? 0);
+    const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 20, 50));
+    const offset = Math.max(0, Number.isFinite(rawOffset) ? Math.floor(rawOffset) : 0);
+    const stationId = parsed.searchParams.get("station_id");
+    console.log(`[stage10] listening ${isStations ? "stations" : "songs"} offset=${offset} limit=${limit} station=${stationId ?? "-"}`);
+    if (stage10PageFail && offset > 0 && stage10PageFailures++ === 0) {
+      response.writeHead(503, { "content-type": "application/json" });
+      return response.end(jsonError("service_unavailable"));
+    }
+    const pool = stage10Empty
+      ? []
+      : isStations
+      ? stage10Stations
+      : stage10Songs.filter((song) => !stationId || song.station_id === stationId);
+    const page = pool.slice(offset, offset + limit);
+    response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    return response.end(JSON.stringify({
+      items: page,
+      limit,
+      offset,
+      has_more: stage10Empty ? false : offset + page.length < pool.length,
     }));
   }
   if (stage6 && url === "/api/v1/browser/account") {

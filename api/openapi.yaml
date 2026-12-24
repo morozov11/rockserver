@@ -472,6 +472,121 @@ paths:
               schema: { $ref: "#/components/schemas/BrowserAccount" }
         "401": { description: Browser session cookie is absent, expired, or invalid. }
         "403": { description: Request did not arrive through the trusted first-party proxy. }
+  /api/v1/browser/listening/stations:
+    get:
+      operationId: listBrowserListeningStations
+      summary: List the signed-in owner's stations with observed song titles
+      x-rockserver-status: implemented
+      description: >-
+        Requires the trusted first-party proxy and an active browser cookie; the owner is
+        derived server-side from the session and is never accepted as a parameter. Returns
+        only stations where this owner has observed song intervals, ordered by latest
+        observation descending with station identifier ascending as the tie-break. Station
+        names are read from the current catalog and are null when the station row is
+        absent. Pagination uses `limit + 1` lookahead for `has_more` and never exposes
+        account, device, session, cookie, token, or stream URL values. Responses are
+        no-store with `X-Request-Id`.
+      security:
+        - RockserverBrowserCookie: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+      responses:
+        "200":
+          description: Owner-scoped station summary page; unknown parameters are rejected.
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListeningStationsPage" }
+        "400":
+          description: Unknown, duplicate, malformed, or out-of-range query parameter.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401":
+          description: Browser session cookie is absent, expired, or invalid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Request did not arrive through the trusted first-party proxy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503":
+          description: Account authentication or listening-history storage is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+  /api/v1/browser/listening/songs:
+    get:
+      operationId: listBrowserListeningSongs
+      summary: List the signed-in owner's observed song intervals
+      x-rockserver-status: implemented
+      description: >-
+        Requires the trusted first-party proxy and an active browser cookie; the owner is
+        derived server-side from the session. Returns owner-scoped `listening_track_observations`
+        intervals ordered by `observed_from` descending with observation identifier
+        descending as the tie-break, one row per observed interval (repeats across sessions
+        are not collapsed). The optional `station_id` filters to one station; an unknown
+        station is an empty 200 page, not an error. Station names come from the current
+        catalog and are null when absent. Raw ICY metadata is approximate and may repeat
+        or be inaccurate. Responses are no-store with `X-Request-Id`; account, device,
+        session, cookie, token, and stream URL values are never returned.
+      security:
+        - RockserverBrowserCookie: []
+      parameters:
+        - name: station_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+            description: Non-empty opaque station identifier without control characters.
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+      responses:
+        "200":
+          description: Owner-scoped song observation page; unknown station identifiers return empty items.
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListeningSongsPage" }
+        "400":
+          description: Unknown, duplicate, malformed, or out-of-range query parameter or invalid station_id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401":
+          description: Browser session cookie is absent, expired, or invalid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Request did not arrive through the trusted first-party proxy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503":
+          description: Account authentication or listening-history storage is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
   /api/v1/browser/sync:
     post:
       operationId: syncBrowserPersonalData
@@ -2287,6 +2402,53 @@ components:
           maxItems: 50
           items: { $ref: "#/components/schemas/BrowserDevice" }
         yandex_home_connected: { type: boolean }
+    ListeningStationSummary:
+      type: object
+      additionalProperties: false
+      required: [station_id, station_name, last_observed_at]
+      properties:
+        station_id: { type: string, minLength: 1, maxLength: 256 }
+        station_name: { type: [string, "null"], maxLength: 512 }
+        last_observed_at: { type: string, format: date-time }
+      description: Owner-scoped station summary derived from observed song intervals.
+    ListeningStationsPage:
+      type: object
+      additionalProperties: false
+      required: [items, limit, offset, has_more]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/ListeningStationSummary" }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+        offset: { type: integer, minimum: 0, maximum: 10000 }
+        has_more: { type: boolean }
+    ListeningSongObservation:
+      type: object
+      additionalProperties: false
+      required: [id, station_id, station_name, raw_title, artist, title, observed_from, observed_until]
+      properties:
+        id: { type: string, format: uuid }
+        station_id: { type: string, minLength: 1, maxLength: 256 }
+        station_name: { type: [string, "null"], maxLength: 512 }
+        raw_title: { type: string, minLength: 1, maxLength: 512 }
+        artist: { type: [string, "null"], maxLength: 512 }
+        title: { type: [string, "null"], maxLength: 512 }
+        observed_from: { type: string, format: date-time }
+        observed_until: { type: [string, "null"], format: date-time }
+      description: One observed ICY title interval owned by the authenticated account.
+    ListeningSongsPage:
+      type: object
+      additionalProperties: false
+      required: [items, limit, offset, has_more]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/ListeningSongObservation" }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+        offset: { type: integer, minimum: 0, maximum: 10000 }
+        has_more: { type: boolean }
     YandexHomeAuthorization:
       type: object
       additionalProperties: false

@@ -188,3 +188,31 @@ pub fn language_label(locale: &str) -> String {
         "other".to_owned()
     }
 }
+
+/// Listening-history events queued by the relay recorder, by event kind and result.
+///
+/// Labels: `event` (`session_started`|`session_activity`|`title_observed`|
+/// `title_expired`|`session_ended`), `result` (`applied`|`ignored`|`error`|`dropped`).
+pub const LISTENING_EVENTS: MetricDef = MetricDef {
+    name: "listening_events_total",
+    help: "Listening-history recorder events by kind and outcome",
+    kind: MetricKind::Counter,
+};
+
+/// Listening-history events dropped because the bounded recorder queue was full.
+///
+/// Labels: `event` (bounded listening event kind).
+pub const LISTENING_EVENTS_DROPPED: MetricDef = MetricDef {
+    name: "listening_events_dropped_total",
+    help: "Listening-history events dropped by a full bounded recorder queue",
+    kind: MetricKind::Counter,
+};
+
+/// Listening-history persistence failures, including validation and database errors.
+///
+/// Labels: `event` (bounded listening event kind).
+pub const LISTENING_RECORD_ERRORS: MetricDef = MetricDef {
+    name: "listening_record_errors_total",
+    help: "Listening-history events that failed validation or persistence",
+    kind: MetricKind::Counter,
+};

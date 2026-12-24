@@ -24,6 +24,8 @@ mod admin_console;
 mod admin_metrics;
 #[path = "auth.rs"]
 mod auth;
+#[path = "browser_listening.rs"]
+mod browser_listening;
 #[path = "browser_sync.rs"]
 mod browser_sync;
 #[path = "catalog.rs"]

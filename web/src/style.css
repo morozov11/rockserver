@@ -535,6 +535,99 @@ dd { margin: .15rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
 .station-icon-wrap.table-thumb .station-icon-fallback { font-size: .68rem; }
 
 /* ==========================================================================
+   Listening History «Песни»: owner-scoped paged songs and stations
+   ========================================================================== */
+
+.listening-view, .listening-station-songs { display: grid; gap: 1.25rem; min-width: 0; }
+.listening-results { display: grid; gap: .75rem; min-width: 0; }
+.listening-banner .tuner-banner-content { flex-wrap: wrap; align-items: flex-start; }
+.listening-banner-copy { min-width: 0; flex: 1 1 260px; }
+.listening-banner .tuner-subtitle { line-height: 1.45; max-width: 72ch; }
+.listening-mode-toggle { flex-shrink: 0; flex-wrap: wrap; }
+.listening-view .mode-toggle-btn { width: auto; margin: 0; }
+.listening-view .listening-back-btn,
+.listening-view .listening-retry-btn { width: auto; }
+.listening-list {
+  list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; min-width: 0;
+}
+.listening-song-row {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem;
+  padding: .95rem 1.1rem; min-width: 0;
+}
+.listening-song-main { min-width: 0; display: grid; gap: .25rem; flex: 1 1 auto; }
+.listening-song-title {
+  margin: 0; font-size: .92rem; font-weight: 700; line-height: 1.35;
+  color: var(--text-primary); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.listening-song-station {
+  margin: 0; font-size: .76rem; color: var(--text-muted); line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.listening-song-meta {
+  display: grid; justify-items: end; align-content: start; gap: .3rem;
+  flex: 0 1 42%; min-width: 0; text-align: right;
+}
+.listening-song-time {
+  font-family: var(--font-mono); font-size: .68rem; color: var(--text-dim);
+  white-space: nowrap;
+}
+.listening-open-badge {
+  font-size: .62rem; line-height: 1.3; color: var(--accent-cyan);
+  border: 1px solid rgba(6, 182, 212, 0.3); border-radius: 99px;
+  padding: 1px 7px; white-space: normal;
+}
+.listening-station-btn {
+  width: 100%; margin: 0; padding: .95rem 1.1rem; display: flex;
+  justify-content: space-between; align-items: center; gap: 1rem;
+  text-align: left; color: var(--text-primary); background: #0f1620;
+  border: 1px solid var(--border-deck); border-radius: 12px; font-weight: 600;
+  transition: border-color .15s ease, background .15s ease;
+}
+.listening-station-btn:hover:not(:disabled) {
+  border-color: var(--border-deck-active); background: #131c27;
+}
+.listening-station-name {
+  min-width: 0; font-size: .9rem; font-weight: 700; overflow-wrap: anywhere;
+}
+.listening-station-date {
+  flex-shrink: 0; font-family: var(--font-mono); font-size: .68rem;
+  color: var(--text-dim); white-space: nowrap;
+}
+.listening-station-header {
+  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+  padding: .95rem 1.1rem; min-width: 0;
+}
+.listening-station-heading { min-width: 0; flex: 1 1 auto; }
+.listening-station-heading .eyebrow { margin: 0; }
+.listening-station-title {
+  margin: .15rem 0 0; font-size: 1.05rem; font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.listening-back-btn {
+  margin: 0; min-height: 40px; padding: .4rem .85rem; border-radius: 8px;
+  background: #0a0e14; color: var(--text-primary); border: 1px solid var(--border-deck);
+  font-size: .78rem; font-weight: 700;
+}
+.listening-back-btn:hover:not(:disabled) { border-color: var(--border-deck-active); }
+.listening-error-panel {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  flex-wrap: wrap; padding: .9rem 1rem;
+  background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.35);
+}
+.listening-error-text { margin: 0; color: #fca5a5; font-size: .84rem; line-height: 1.4; }
+.listening-retry-btn {
+  margin: 0; min-height: 40px; padding: .4rem .9rem; border-radius: 8px;
+  background: rgba(239, 68, 68, 0.2); color: #fff;
+  border: 1px solid rgba(239, 68, 68, 0.4); font-size: .76rem; font-weight: 700;
+}
+.listening-retry-btn:hover:not(:disabled) { background: rgba(239, 68, 68, 0.35); }
+.listening-loading-line {
+  margin: 0; display: inline-flex; align-items: center; gap: .55rem;
+  color: var(--text-muted); font-size: .84rem; font-weight: 600;
+}
+
+/* ==========================================================================
    Right Column: Hardware HUD & Smart Home Cards
    ========================================================================== */
 
@@ -837,6 +930,10 @@ dd { margin: .15rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
   .player-controls-wrap { order: 3; margin-left: auto; }
   .volume-slider-wrap { width: auto; flex: 1 1 110px; }
   .player-meta { display: none; }
+  .listening-station-btn { flex-wrap: wrap; }
+  .listening-station-date { white-space: normal; }
+  .listening-song-row { flex-wrap: wrap; }
+  .listening-song-meta { flex-basis: 100%; justify-items: start; text-align: left; }
 }
 
 @media (max-width: 768px) {
@@ -853,11 +950,12 @@ dd { margin: .15rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
     padding-bottom: env(safe-area-inset-bottom);
   }
   .nav-section { padding: 0; border: 0; border-radius: 0; background: transparent; }
-  .nav-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+  .nav-links { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
   .nav-link-btn {
     min-width: 0; min-height: 62px; display: grid; justify-items: center; align-content: center;
     gap: 2px; padding: 5px 2px; font-size: .68rem; text-align: center;
   }
+  .nav-label { min-width: 0; line-height: 1.15; overflow-wrap: anywhere; }
   .nav-icon { width: auto; }
   .player-deck-bar { bottom: calc(62px + env(safe-area-inset-bottom)); padding: .55rem .75rem; }
   .player-cover-wrap { width: 40px; height: 40px; }
@@ -878,6 +976,31 @@ dd { margin: .15rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
   .stations-table td:first-child { min-width: 0; }
   .table-actions { justify-content: space-between; }
   .brand-version, .brand-status { display: none; }
+}
+
+/* Five-tab mobile navigation and listening list layouts avoid horizontal scroll. */
+@media (max-width: 760px) {
+  .nav-links { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .nav-label { font-size: .64rem; }
+  .listening-banner .tuner-banner-content { align-items: stretch; }
+  .listening-mode-toggle { width: 100%; }
+  .listening-view .mode-toggle-btn { flex: 1 1 0; min-height: 40px; }
+  .listening-song-row { flex-direction: column; gap: .5rem; }
+  .listening-song-meta { justify-items: start; text-align: left; max-width: 100%; }
+  .listening-song-time { white-space: normal; }
+  .listening-station-btn { flex-direction: column; align-items: flex-start; gap: .3rem; }
+  .listening-station-header { align-items: flex-start; }
+  .listening-back-btn { min-height: 44px; }
+  .listening-station-btn { min-height: 44px; }
+}
+
+@media (max-width: 390px) {
+  .nav-link-btn { min-height: 58px; padding: 4px 1px; font-size: .6rem; }
+  .nav-label { font-size: .58rem; }
+  .nav-icon { font-size: .85rem; }
+  .listening-song-row, .listening-station-btn, .listening-station-header { padding: .75rem; }
+  .listening-song-title { font-size: .86rem; }
+  .listening-station-date { font-size: .64rem; }
 }
 
 /* ==========================================================================

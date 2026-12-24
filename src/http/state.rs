@@ -103,6 +103,13 @@ pub(crate) struct AppState {
     pub(crate) language_intersection: Arc<crate::languages::LanguageIntersectionService>,
     pub(crate) control_timing: ControlTiming,
     pub(crate) relay: super::relay::RelayState,
+    /// Bounded listening-history recorder wired into authenticated relay streams.
+    pub(crate) listening: crate::listening::ListeningRecorder,
+    /// Optional listening-history read store for owner-scoped browser reads.
+    pub(crate) listening_store: Option<Arc<dyn crate::listening::ListeningStore>>,
+    /// Optional browser-session lookup override for deterministic relay tests; production
+    /// derives it from the account store.
+    pub(crate) browser_session_resolver: Option<Arc<dyn crate::auth::BrowserSessionResolver>>,
 }
 
 #[derive(Default)]
