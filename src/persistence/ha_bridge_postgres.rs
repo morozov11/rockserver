@@ -94,7 +94,8 @@ impl BridgeStore for PostgresHaBridgeStore {
              SELECT $1, id, $3, $4, $5 FROM users WHERE id = $2 AND status = 'active' \
              ON CONFLICT (user_id) DO UPDATE SET credential_hash = EXCLUDED.credential_hash, \
              allowed_sensors = EXCLUDED.allowed_sensors, weather_entity = EXCLUDED.weather_entity, \
-             revoked_at = NULL, epoch = NULL, revision = 0, last_payload_hash = NULL, last_ingest_at = NULL \
+             revoked_at = NULL, record_tracks = false, epoch = NULL, revision = 0, \
+             last_payload_hash = NULL, last_ingest_at = NULL \
              RETURNING home_assistant_integrations.id"
         ).bind(Uuid::new_v4()).bind(user_id).bind(token_hash.as_slice()).bind(sensors).bind(weather_entity)
             .fetch_optional(&mut *tx).await.map_err(failed)?;

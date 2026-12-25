@@ -36,6 +36,8 @@ fn openapi_contract_is_parseable_and_has_required_surface() {
         "/api/v1/auth/device-session",
         "/api/v1/auth/browser-logout",
         "/api/v1/browser/account",
+        "/api/v1/browser/recordings",
+        "/api/v1/browser/home-assistant/recording",
         "/api/v1/account/profile",
         "/api/v1/account/language",
         "/api/v1/account",
@@ -234,6 +236,10 @@ fn openapi_contract_is_parseable_and_has_required_surface() {
         "LanguageSummary",
         "AccountLanguage",
         "UpdateAccountLanguage",
+        "RecordingStatus",
+        "RecordingItem",
+        "RecordingsPage",
+        "RecordingSettingsRequest",
     ] {
         assert!(
             schemas.contains_key(Value::String(schema.to_owned())),

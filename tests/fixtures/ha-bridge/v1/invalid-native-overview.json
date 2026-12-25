@@ -14,5 +14,12 @@
     "received_at": "2026-11-12T12:00:01Z",
     "status": "fresh"
   }],
-  "weather": null
+  "weather": null,
+  "recording": {
+    "enabled": false,
+    "bridge_online": false,
+    "capabilities": [],
+    "ready": false,
+    "reason": "disabled"
+  }
 }

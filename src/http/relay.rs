@@ -67,6 +67,7 @@ pub(crate) struct RelayState {
     changes: broadcast::Sender<(String, TitleSnapshot)>,
     pub(crate) allow_loopback: bool,
     pub(crate) stream_lifetime: Duration,
+    pub(crate) title_stale: Duration,
 }
 
 impl Default for RelayState {
@@ -79,6 +80,7 @@ impl Default for RelayState {
             changes,
             allow_loopback: false,
             stream_lifetime: STREAM_LIFETIME,
+            title_stale: Duration::from_secs(120),
         }
     }
 }
@@ -148,10 +150,14 @@ pub(super) async fn stream(
     let recorder = state.listening.clone();
     let lifetime = relay.stream_lifetime;
     let identity = grant.identity;
+    let recording = state
+        .recording_tap
+        .open_session(identity.user_id, station_id.clone());
     tokio::spawn(async move {
         let _permit = permit;
         listening::run_connection(
-            upstream.1, metaint, wants_icy, station_id, relay, sender, identity, recorder, lifetime,
+            upstream.1, metaint, wants_icy, station_id, relay, sender, identity, recorder,
+            lifetime, recording,
         )
         .await;
     });

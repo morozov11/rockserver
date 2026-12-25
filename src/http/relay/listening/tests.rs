@@ -27,6 +27,47 @@ async fn wait_for_two_observations(
 }
 
 #[tokio::test]
+async fn server_interrupt_finish_and_drop_emit_interrupted_session_end_to_tap() {
+    let store = Arc::new(InMemoryListeningStore::new());
+    let recorder = ListeningRecorder::spawn(store.clone(), 64, Registry::global());
+    let identity = ListenerIdentity {
+        user_id: Uuid::from_u128(1),
+        device_id: None,
+    };
+
+    let (tap, mut receiver) = RecordingTap::test_pair(true, 8);
+    let mut tracker =
+        ConnectionTracker::new(identity, "station".into(), recorder.clone()).with_tap(Some(tap));
+    tracker.on_audio_delivered(ts(1), &Bytes::from_static(b"audio"));
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(super::super::super::recording_tap::TapEvent::Audio(_))
+    ));
+    tracker.finish(EndReason::ServerInterrupted);
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(super::super::super::recording_tap::TapEvent::SessionEnd {
+            interrupted: true,
+            ..
+        })
+    ));
+
+    let (tap, mut receiver) = RecordingTap::test_pair(true, 8);
+    let mut tracker =
+        ConnectionTracker::new(identity, "station".into(), recorder).with_tap(Some(tap));
+    tracker.on_audio_delivered(ts(1), &Bytes::from_static(b"audio"));
+    assert!(receiver.try_recv().is_ok());
+    drop(tracker);
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(super::super::super::recording_tap::TapEvent::SessionEnd {
+            interrupted: true,
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
 async fn repeated_title_confirmation_keeps_one_interval_until_metadata_stales() {
     let store = Arc::new(InMemoryListeningStore::new());
     let recorder = ListeningRecorder::spawn(store.clone(), 64, Registry::global());

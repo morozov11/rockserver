@@ -1,0 +1,180 @@
+//! Minimal raw WebSocket client used by the HA bridge protocol integration tests.
+
+use std::net::SocketAddr;
+
+use serde_json::Value;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+/// One server-to-client WebSocket frame parsed by the test client.
+#[derive(Debug)]
+pub enum Frame {
+    Text(Value),
+    Binary(Vec<u8>),
+    Close { code: Option<u16>, reason: String },
+    Ping,
+    Pong,
+}
+
+/// Spawns `app` on an ephemeral loopback listener and aborts it on drop.
+pub struct TestServer {
+    pub address: SocketAddr,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Spawns an ephemeral HTTP/WebSocket server for one test.
+pub async fn spawn_server(app: axum::Router) -> TestServer {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    TestServer { address, task }
+}
+
+/// Raw WebSocket client connected to a RockServer test listener.
+pub struct WsClient {
+    stream: TcpStream,
+}
+
+impl WsClient {
+    /// Opens `/api/v1/integrations/home-assistant/connect` with the supplied bearer token.
+    pub async fn connect(address: SocketAddr, token: &str) -> (Self, String) {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let request = format!(
+            "GET /api/v1/integrations/home-assistant/connect HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer {token}\r\nX-Request-Id: ha-protocol-test\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        loop {
+            let byte = stream.read_u8().await.unwrap();
+            response.push(byte);
+            if response.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        (
+            Self { stream },
+            String::from_utf8(response).expect("HTTP response headers are UTF-8"),
+        )
+    }
+
+    /// Sends one masked text frame.
+    pub async fn send_text(&mut self, payload: &str) {
+        write_client_frame(&mut self.stream, 0x1, payload.as_bytes()).await;
+    }
+
+    /// Serializes `value` as JSON and sends it as a masked text frame.
+    pub async fn send_json(&mut self, value: &Value) {
+        self.send_text(&value.to_string()).await;
+    }
+
+    /// Sends one masked binary frame.
+    pub async fn send_binary(&mut self, payload: &[u8]) {
+        write_client_frame(&mut self.stream, 0x2, payload).await;
+    }
+
+    /// Sends an empty masked close frame.
+    pub async fn close(&mut self) {
+        write_client_frame(&mut self.stream, 0x8, &[]).await;
+    }
+
+    /// Reads one server frame and decodes its opcode/payload.
+    pub async fn read_frame(&mut self) -> Frame {
+        let first = self
+            .stream
+            .read_u8()
+            .await
+            .expect("WebSocket frame first byte");
+        let opcode = first & 0x0f;
+        let second = self
+            .stream
+            .read_u8()
+            .await
+            .expect("WebSocket frame length byte");
+        assert_eq!(second & 0x80, 0, "server WebSocket frames must be unmasked");
+        let length = match second & 0x7f {
+            value @ 0..=125 => usize::from(value),
+            126 => usize::from(self.stream.read_u16().await.unwrap()),
+            127 => usize::try_from(self.stream.read_u64().await.unwrap()).unwrap(),
+            _ => unreachable!("7-bit length"),
+        };
+        let mut payload = vec![0; length];
+        self.stream
+            .read_exact(&mut payload)
+            .await
+            .expect("WebSocket frame payload");
+        match opcode {
+            0x1 => Frame::Text(serde_json::from_slice(&payload).expect("server text is JSON")),
+            0x2 => Frame::Binary(payload),
+            0x8 => {
+                let code =
+                    (payload.len() >= 2).then(|| u16::from_be_bytes([payload[0], payload[1]]));
+                let reason = payload
+                    .get(2..)
+                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                    .unwrap_or_default();
+                Frame::Close { code, reason }
+            }
+            0x9 => Frame::Ping,
+            0xa => Frame::Pong,
+            other => panic!("unexpected server opcode {other}"),
+        }
+    }
+
+    /// Reads one server text frame as JSON, panicking on binary/close frames.
+    pub async fn read_json(&mut self) -> Value {
+        match self.read_frame().await {
+            Frame::Text(value) => value,
+            other => panic!("expected JSON text frame, got {other:?}"),
+        }
+    }
+
+    /// Reads one server binary frame, panicking on other frame kinds.
+    pub async fn read_binary(&mut self) -> Vec<u8> {
+        match self.read_frame().await {
+            Frame::Binary(bytes) => bytes,
+            other => panic!("expected binary frame, got {other:?}"),
+        }
+    }
+
+    /// Reads a close frame and returns its close code and bounded reason.
+    pub async fn read_close(&mut self) -> (Option<u16>, String) {
+        match self.read_frame().await {
+            Frame::Close { code, reason } => (code, reason),
+            other => panic!("expected close frame, got {other:?}"),
+        }
+    }
+}
+
+async fn write_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) {
+    let mut frame = vec![0x80 | opcode];
+    match payload.len() {
+        length @ 0..=125 => frame.push(0x80 | length as u8),
+        length if length <= usize::from(u16::MAX) => {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(length as u16).to_be_bytes());
+        }
+        length => {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(length as u64).to_be_bytes());
+        }
+    }
+    let mask = [0x12_u8, 0x34, 0x56, 0x78];
+    frame.extend_from_slice(&mask);
+    frame.extend(
+        payload
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| byte ^ mask[index % 4]),
+    );
+    stream.write_all(&frame).await.unwrap();
+}

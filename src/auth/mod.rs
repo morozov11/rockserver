@@ -174,6 +174,19 @@ pub trait BrowserSessionResolver: Send + Sync {
         &self,
         session_token_hash: &SecretHash,
     ) -> Result<Option<Uuid>, ()>;
+
+    /// Resolves one active browser session for a state-changing request after verifying the
+    /// CSRF hash bound to that session.
+    ///
+    /// Production implements this over the account store's cookie/CSRF lookup; test doubles
+    /// that only support read authentication keep the fail-closed default.
+    async fn resolve_browser_mutation_user(
+        &self,
+        _session_token_hash: &SecretHash,
+        _csrf_token_hash: &SecretHash,
+    ) -> Result<Option<Uuid>, ()> {
+        Err(())
+    }
 }
 
 /// Hashed material required to create one short-lived native access session.

@@ -149,11 +149,25 @@ pub(in crate::http) async fn browser_mutation_owner(
     let Some(csrf) = valid_csrf_token(headers) else {
         return Err(Box::new(csrf_failed(request_id)));
     };
+    let cookie_hash = token_hash(cookie);
+    let csrf_hash = token_hash(csrf);
+    // Production wires the shared resolver to the same account store; the direct account-store
+    // fallback keeps builders that only configure `with_account_store` production-equivalent.
+    if let Some(resolver) = state.browser_session_resolver.as_ref() {
+        return match resolver
+            .resolve_browser_mutation_user(&cookie_hash, &csrf_hash)
+            .await
+        {
+            Ok(Some(user_id)) => Ok(user_id),
+            Ok(None) => Err(Box::new(browser_authentication_required(request_id))),
+            Err(()) => Err(Box::new(account_service_unavailable(request_id))),
+        };
+    }
     let Some(store) = state.account_store.as_ref() else {
         return Err(Box::new(account_service_unavailable(request_id)));
     };
     match store
-        .browser_session_user_with_csrf(&token_hash(cookie), &token_hash(csrf))
+        .browser_session_user_with_csrf(&cookie_hash, &csrf_hash)
         .await
     {
         Ok(Some(user_id)) => Ok(user_id),

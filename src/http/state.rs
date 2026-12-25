@@ -107,6 +107,12 @@ pub(crate) struct AppState {
     pub(crate) listening: crate::listening::ListeningRecorder,
     /// Optional listening-history read store for owner-scoped browser reads.
     pub(crate) listening_store: Option<Arc<dyn crate::listening::ListeningStore>>,
+    /// Optional track-recording setting and finalized metadata store.
+    pub(crate) recording_store: Option<Arc<dyn crate::recording::RecordingStore>>,
+    /// Process-local registry of active v2 HA bridges and recording transport.
+    pub(crate) recording_bridge: super::RecordingBridgeHub,
+    /// Per-session relay recording tap and track-recording orchestration service.
+    pub(crate) recording_tap: super::recording_tap::RecordingService,
     /// Optional browser-session lookup override for deterministic relay tests; production
     /// derives it from the account store.
     pub(crate) browser_session_resolver: Option<Arc<dyn crate::auth::BrowserSessionResolver>>,

@@ -1,3 +1,5 @@
+@import "./recordings.css";
+
 /* ==========================================================================
    RockServer Web UI — Cyber-Tuner / High-End Studio Deck Design System
    ========================================================================== */
@@ -950,7 +952,7 @@ dd { margin: .15rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
     padding-bottom: env(safe-area-inset-bottom);
   }
   .nav-section { padding: 0; border: 0; border-radius: 0; background: transparent; }
-  .nav-links { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
+  .nav-links { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; }
   .nav-link-btn {
     min-width: 0; min-height: 62px; display: grid; justify-items: center; align-content: center;
     gap: 2px; padding: 5px 2px; font-size: .68rem; text-align: center;
@@ -978,9 +980,9 @@ dd { margin: .15rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
   .brand-version, .brand-status { display: none; }
 }
 
-/* Five-tab mobile navigation and listening list layouts avoid horizontal scroll. */
+/* Six-tab mobile navigation and listening layouts avoid horizontal scroll. */
 @media (max-width: 760px) {
-  .nav-links { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .nav-links { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .nav-label { font-size: .64rem; }
   .listening-banner .tuner-banner-content { align-items: stretch; }
   .listening-mode-toggle { width: 100%; }
@@ -996,7 +998,7 @@ dd { margin: .15rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
 
 @media (max-width: 390px) {
   .nav-link-btn { min-height: 58px; padding: 4px 1px; font-size: .6rem; }
-  .nav-label { font-size: .58rem; }
+  .nav-label { font-size: .54rem; letter-spacing: -.01em; }
   .nav-icon { font-size: .85rem; }
   .listening-song-row, .listening-station-btn, .listening-station-header { padding: .75rem; }
   .listening-song-title { font-size: .86rem; }

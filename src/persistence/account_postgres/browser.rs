@@ -238,4 +238,14 @@ impl crate::auth::BrowserSessionResolver for PostgresAccountStore {
             .await
             .map_err(|_| ())
     }
+
+    async fn resolve_browser_mutation_user(
+        &self,
+        session_token_hash: &SecretHash,
+        csrf_token_hash: &SecretHash,
+    ) -> Result<Option<Uuid>, ()> {
+        self.browser_session_user_with_csrf(session_token_hash, csrf_token_hash)
+            .await
+            .map_err(|_| ())
+    }
 }

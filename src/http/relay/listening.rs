@@ -15,7 +15,8 @@ use crate::listening::{
     ListeningRecorder, TITLE_STALE_AFTER_SECONDS, parse_artist_title,
 };
 
-use super::{RelayState, TitleSnapshot, icy, metadata::STALE_AFTER};
+use super::super::recording_tap::RecordingTap;
+use super::{RelayState, TitleSnapshot, icy};
 
 /// End cause of one relay pump future, mapped to the persisted technical reason.
 enum ConnectionEnd {
@@ -46,8 +47,15 @@ pub(super) async fn run_connection(
     identity: ListenerIdentity,
     recorder: ListeningRecorder,
     lifetime: Duration,
+    recording: Option<RecordingTap>,
 ) {
-    let mut tracker = ConnectionTracker::new(identity, station_id.clone(), recorder);
+    let stale_after = time::Duration::new(
+        i64::try_from(relay.title_stale.as_secs()).unwrap_or(i64::MAX),
+        relay.title_stale.subsec_nanos() as i32,
+    );
+    let mut tracker = ConnectionTracker::new(identity, station_id.clone(), recorder)
+        .with_title_stale(stale_after)
+        .with_tap(recording);
     let outcome = {
         let pump_future = pump(
             &mut reader,
@@ -84,10 +92,11 @@ async fn pump(
             match reader.take(remaining.min(16 * 1024)).await {
                 Ok(Some(bytes)) => {
                     remaining -= bytes.len();
+                    let audio = bytes.clone();
                     if sender.send(Ok(bytes)).await.is_err() {
                         return ConnectionEnd::ClientDisconnected;
                     }
-                    tracker.on_audio_sent(OffsetDateTime::now_utc());
+                    tracker.on_audio_delivered(OffsetDateTime::now_utc(), &audio);
                 }
                 _ => return ConnectionEnd::UpstreamEnded,
             }
@@ -100,9 +109,12 @@ async fn pump(
         let Ok(Some(block)) = reader.exact(size).await else {
             return ConnectionEnd::UpstreamEnded;
         };
-        if let Some(raw_title) = icy::raw_title(&block) {
-            update_snapshot(relay, station_id, &raw_title);
-            tracker.on_title(raw_title, OffsetDateTime::now_utc());
+        if !block.is_empty() {
+            let raw_title = icy::raw_title(&block);
+            if let Some(title) = raw_title.as_deref() {
+                update_snapshot(relay, station_id, title);
+            }
+            tracker.on_metadata_block(raw_title, OffsetDateTime::now_utc());
         }
         if wants_icy {
             if sender.send(Ok(Bytes::from(length))).await.is_err() {
@@ -158,6 +170,8 @@ struct ConnectionTracker {
     last_audio_at: Option<OffsetDateTime>,
     last_checkpoint_at: Option<OffsetDateTime>,
     open_title: Option<OpenTitle>,
+    tap: Option<RecordingTap>,
+    stale_after: time::Duration,
 }
 
 impl ConnectionTracker {
@@ -172,6 +186,28 @@ impl ConnectionTracker {
             last_audio_at: None,
             last_checkpoint_at: None,
             open_title: None,
+            tap: None,
+            stale_after: time::Duration::seconds(TITLE_STALE_AFTER_SECONDS),
+        }
+    }
+
+    /// Attaches an optional bounded recording tap fed with the same clean audio/title events.
+    fn with_tap(mut self, tap: Option<RecordingTap>) -> Self {
+        self.tap = tap;
+        self
+    }
+
+    /// Overrides the title staleness window (defaults to the shared 120-second window).
+    fn with_title_stale(mut self, stale_after: time::Duration) -> Self {
+        self.stale_after = stale_after;
+        self
+    }
+
+    /// Records one delivered clean audio chunk after the listening counters/title expiry ran.
+    fn on_audio_delivered(&mut self, now: OffsetDateTime, bytes: &Bytes) {
+        self.on_audio_sent(now);
+        if let Some(tap) = &self.tap {
+            tap.on_audio(bytes);
         }
     }
 
@@ -207,6 +243,9 @@ impl ConnectionTracker {
         // The title belongs to the audio segment delivered just before its metadata block.
         let observed_from = self.last_audio_at.unwrap_or(now);
         self.expire_title(now, observed_from);
+        if let Some(tap) = &self.tap {
+            tap.on_title(Some(raw_title.as_str()), now);
+        }
         if let Some(open) = self.open_title.as_mut()
             && open.raw_title == raw_title
         {
@@ -231,19 +270,37 @@ impl ConnectionTracker {
         });
     }
 
-    fn expire_title(&mut self, now: OffsetDateTime, activity_bound: OffsetDateTime) {
-        let Some(open) = &self.open_title else {
-            return;
-        };
-        let deadline = open.last_confirmed_at + stale_interval();
-        if now < deadline {
-            return;
+    /// Handles one present metadata block; invalid/empty metadata titles reach only the tap.
+    fn on_metadata_block(&mut self, raw_title: Option<String>, now: OffsetDateTime) {
+        match raw_title {
+            Some(title) => self.on_title(title, now),
+            None if self.started => {
+                if let Some(tap) = &self.tap {
+                    tap.on_title(None, now);
+                }
+            }
+            None => {}
         }
-        let observed_until = deadline.min(activity_bound).max(open.observed_from);
+    }
+
+    fn expire_title(&mut self, now: OffsetDateTime, activity_bound: OffsetDateTime) {
+        let observed_until = {
+            let Some(open) = &self.open_title else {
+                return;
+            };
+            let deadline = open.last_confirmed_at + self.stale_after;
+            if now < deadline {
+                return;
+            }
+            deadline.min(activity_bound).max(open.observed_from)
+        };
         self.recorder.try_record(ListeningEvent::TitleExpired {
             session_id: self.session_id,
             observed_until,
         });
+        if let Some(tap) = &self.tap {
+            tap.on_title_expired(now);
+        }
         self.open_title = None;
     }
 
@@ -258,6 +315,9 @@ impl ConnectionTracker {
         let now = OffsetDateTime::now_utc();
         let activity_bound = self.last_audio_at.unwrap_or(now);
         self.expire_title(now, activity_bound);
+        if let Some(tap) = &self.tap {
+            tap.on_session_end(matches!(end_reason, EndReason::ServerInterrupted), now);
+        }
         self.recorder.try_record(ListeningEvent::SessionEnded {
             session_id: self.session_id,
             ended_at: now,
@@ -276,11 +336,6 @@ impl Drop for ConnectionTracker {
 
 fn checkpoint_interval() -> time::Duration {
     time::Duration::seconds(ACTIVITY_CHECKPOINT_INTERVAL_SECONDS)
-}
-
-fn stale_interval() -> time::Duration {
-    debug_assert_eq!(STALE_AFTER, Duration::from_secs(120));
-    time::Duration::seconds(TITLE_STALE_AFTER_SECONDS)
 }
 
 #[cfg(test)]

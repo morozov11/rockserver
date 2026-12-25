@@ -1,5 +1,11 @@
 //! Disposable PostgreSQL check for the owner-only HA sensor projection.
 
+#[path = "ha_bridge/browser_close.rs"]
+mod browser_close;
+
+#[path = "ha_bridge/ws.rs"]
+mod ws;
+
 use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},

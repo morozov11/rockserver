@@ -587,6 +587,68 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
+  /api/v1/browser/recordings:
+    get:
+      operationId: listBrowserRecordings
+      summary: List the signed-in owner's finalized saved track recordings
+      x-rockserver-status: implemented
+      description: >-
+        Requires the trusted first-party proxy and an active browser cookie; the owner is
+        derived server-side from the session and is never accepted as a parameter. Returns only
+        finalized recordings owned by this owner, ordered by started_at descending with
+        recording identifier descending as the tie-break. The optional station_id filters to
+        one station; an unknown station returns an empty 200 page. Station names come from the
+        current catalog and are null when the station row is absent. Pagination uses limit + 1
+        lookahead for has_more. Responses never expose owner/account identifiers, cookies,
+        tokens, stream URLs, or file digests; raw_title is owner-visible metadata and is never
+        logged. Responses are no-store with X-Request-Id.
+      security:
+        - RockserverBrowserCookie: []
+      parameters:
+        - name: station_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+            description: Non-empty opaque station identifier without control characters.
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+      responses:
+        "200":
+          description: Owner-scoped finalized recording page; unknown station identifiers return empty recordings.
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordingsPage" }
+        "400":
+          description: Unknown, duplicate, malformed, or out-of-range query parameter or invalid station_id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401":
+          description: Browser session cookie is absent, expired, or invalid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Request did not arrive through the trusted first-party proxy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503":
+          description: Account authentication or recording storage is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
   /api/v1/browser/sync:
     post:
       operationId: syncBrowserPersonalData
@@ -1101,6 +1163,9 @@ paths:
         and include server-computed fresh/stale/unavailable status. No other owner's values are
         returned. The owner also receives their configured native entity IDs for editing the
         publication policy. Connection is online only when accepted bridge traffic arrived within 60 seconds.
+        The response also contains a `recording` status block (enabled, bridge_online,
+        capabilities, ready, reason) derived for this owner; missing or failing recording storage
+        reports enabled false and reason store_unavailable without failing the overview.
       security: [{ RockserverBrowserCookie: [] }]
       responses:
         "200":
@@ -1183,6 +1248,67 @@ paths:
         "403": { description: Trusted browser/CSRF proof is missing. }
         "404": { description: This owner has no active HA integration. }
         "503": { description: Integration storage is unavailable. }
+  /api/v1/browser/home-assistant/recording:
+    put:
+      operationId: updateHomeAssistantRecordingSetting
+      summary: Enable or disable saving the owner's listened tracks in their Home Assistant media library
+      x-rockserver-status: implemented
+      description: >-
+        Requires the trusted first-party HTTPS origin, trusted first-party proxy, an active
+        browser cookie and its bound X-CSRF-Token header. Persists record_tracks only for an
+        active account with an active (not revoked) Home Assistant integration; the owner is
+        derived from the session cookie, never from the request. On success pushes
+        recording.settings to the owner's online v2 bridge; without an online bridge the saved
+        setting is returned in the next integration.welcome. The request body must be exactly a
+        JSON object with one boolean enabled field and no unknown fields (16 KiB limit).
+      security: [{ RockserverBrowserCookie: [] }]
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordingSettingsRequest" }
+      responses:
+        "204":
+          description: Setting saved, and pushed when an online v2 bridge exists; no body.
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+        "400":
+          description: >-
+            Request body is not strict JSON with exactly boolean enabled, or the Content-Type
+            media type is missing/not application/json (media type parameters such as charset are allowed).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401":
+          description: Browser session is missing, invalid, or does not match the CSRF proof.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Trusted browser origin/proxy proof is missing or the CSRF header is absent or malformed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: This owner has no active Home Assistant integration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "413":
+          description: Request body exceeds the 16 KiB limit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503":
+          description: Authentication, integration, or recording storage is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
   /api/v1/browser/home-assistant/weather:
     get:
       operationId: getHomeAssistantWeather
@@ -2189,7 +2315,7 @@ components:
     HaBridgeOverview:
       type: object
       additionalProperties: false
-      required: [connected, online, allowed_sensors, weather_entity, sensors, weather]
+      required: [connected, online, allowed_sensors, weather_entity, sensors, weather, recording]
       properties:
         connected: { type: boolean }
         online: { type: boolean }
@@ -2207,6 +2333,68 @@ components:
           oneOf:
             - { type: "null" }
             - { $ref: "#/components/schemas/HaBridgeWeatherRead" }
+        recording: { $ref: "#/components/schemas/RecordingStatus" }
+    RecordingStatus:
+      type: object
+      additionalProperties: false
+      required: [enabled, bridge_online, capabilities, ready, reason]
+      properties:
+        enabled: { type: boolean, description: Persisted owner opt-in from an active HA integration; false when unavailable. }
+        bridge_online: { type: boolean, description: Whether the owner has an active v2 bridge registered in the process-local hub. }
+        capabilities:
+          type: array
+          maxItems: 2
+          uniqueItems: true
+          items: { type: string, enum: [passthrough, ogg_transcode] }
+        ready:
+          type: boolean
+          description: True only when the owner integration is connected, enabled is true, the v2 bridge is online, and passthrough is advertised.
+        reason:
+          type: [string, "null"]
+          enum: [disabled, bridge_offline, store_unavailable, capability_missing, integration_not_connected, null]
+          description: >-
+            Null when ready. Otherwise the first unmet condition: store_unavailable (no recording
+            store or bounded read failed), integration_not_connected (no active non-revoked
+            integration), disabled (owner opt-in is off), bridge_offline (no active v2 bridge),
+            or capability_missing (bridge lacks passthrough).
+    RecordingItem:
+      type: object
+      additionalProperties: false
+      required: [id, station_id, station_name, raw_title, artist, title, storage_mode, source_codec, format, mime, bitrate_bps, recorded_at, duration_ms, byte_size, relative_path]
+      properties:
+        id: { type: string, format: uuid }
+        station_id: { type: string, minLength: 1, maxLength: 256 }
+        station_name: { type: [string, "null"], maxLength: 512 }
+        raw_title: { type: string, minLength: 1, maxLength: 512 }
+        artist: { type: [string, "null"], maxLength: 512 }
+        title: { type: [string, "null"], maxLength: 512 }
+        storage_mode: { type: string, enum: [passthrough, ogg_transcode] }
+        source_codec: { type: string, enum: [mp3, aac, vorbis, opus] }
+        format: { type: string, enum: [mp3, aac] }
+        mime: { type: string, enum: [audio/mpeg, audio/aac] }
+        bitrate_bps: { type: integer, minimum: 1 }
+        recorded_at: { type: string, format: date-time }
+        duration_ms: { type: integer, minimum: 1 }
+        byte_size: { type: integer, format: int64, minimum: 1 }
+        relative_path: { type: string, minLength: 1, maxLength: 512 }
+    RecordingsPage:
+      type: object
+      additionalProperties: false
+      required: [recordings, limit, offset, has_more]
+      properties:
+        recordings:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/RecordingItem" }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+        offset: { type: integer, minimum: 0, maximum: 10000 }
+        has_more: { type: boolean }
+    RecordingSettingsRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
     HaBridgeProvisionRequest:
       type: object
       additionalProperties: false

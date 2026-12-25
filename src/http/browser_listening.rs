@@ -11,7 +11,6 @@ use axum::{
 };
 use serde::Serialize;
 use serde_json::json;
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::listening::{
@@ -20,14 +19,13 @@ use crate::listening::{
 };
 
 use super::{
+    browser_query::{PageQueryRules, format_rfc3339, malformed_request, parse_page_query},
     state::AppState,
     transport::{
         cookie_value, error_response, no_store_json_response, request_id, token_hash,
         trusted_proxy_header_matches,
     },
 };
-
-type ParsedQuery = (Option<usize>, Option<usize>, Option<String>);
 
 /// Returns the signed-in owner's stations with observed song titles, newest first.
 pub(super) async fn stations(
@@ -40,13 +38,19 @@ pub(super) async fn stations(
         Ok(owner) => owner,
         Err(response) => return *response,
     };
-    let (limit, offset) = match parse_paging_query(&uri, false) {
-        Ok((limit, offset, _station_id)) => (
-            limit.unwrap_or(DEFAULT_LISTENING_PAGE_LIMIT),
-            offset.unwrap_or(0),
-        ),
-        Err(()) => return malformed_request(&request_id),
+    let rules = PageQueryRules {
+        max_limit: MAX_LISTENING_PAGE_LIMIT,
+        max_offset: MAX_LISTENING_PAGE_OFFSET,
+        allow_station_id: false,
     };
+    let (limit, offset) =
+        match parse_page_query(&uri, rules, |value| validate_station_id(value).is_ok()) {
+            Ok((limit, offset, _station_id)) => (
+                limit.unwrap_or(DEFAULT_LISTENING_PAGE_LIMIT),
+                offset.unwrap_or(0),
+            ),
+            Err(()) => return malformed_request(&request_id),
+        };
     let Some(store) = state.listening_store.as_ref() else {
         return listening_unavailable(&request_id);
     };
@@ -55,11 +59,15 @@ pub(super) async fn stations(
         Err(_) => return listening_unavailable(&request_id),
     };
     let has_more = rows.len() > limit;
-    let items: Vec<ListeningStationDto> = rows
+    let items = match rows
         .into_iter()
         .take(limit)
-        .map(ListeningStationDto::from)
-        .collect();
+        .map(ListeningStationDto::try_from)
+        .collect::<Result<Vec<_>, ()>>()
+    {
+        Ok(items) => items,
+        Err(()) => return timestamp_unavailable(&request_id, "browser_listening_stations"),
+    };
     tracing::debug!(
         %request_id,
         endpoint = "browser_listening_stations",
@@ -86,14 +94,20 @@ pub(super) async fn songs(State(state): State<AppState>, uri: Uri, headers: Head
         Ok(owner) => owner,
         Err(response) => return *response,
     };
-    let (limit, offset, station_id) = match parse_paging_query(&uri, true) {
-        Ok((limit, offset, station_id)) => (
-            limit.unwrap_or(DEFAULT_LISTENING_PAGE_LIMIT),
-            offset.unwrap_or(0),
-            station_id,
-        ),
-        Err(()) => return malformed_request(&request_id),
+    let rules = PageQueryRules {
+        max_limit: MAX_LISTENING_PAGE_LIMIT,
+        max_offset: MAX_LISTENING_PAGE_OFFSET,
+        allow_station_id: true,
     };
+    let (limit, offset, station_id) =
+        match parse_page_query(&uri, rules, |value| validate_station_id(value).is_ok()) {
+            Ok((limit, offset, station_id)) => (
+                limit.unwrap_or(DEFAULT_LISTENING_PAGE_LIMIT),
+                offset.unwrap_or(0),
+                station_id,
+            ),
+            Err(()) => return malformed_request(&request_id),
+        };
     let Some(store) = state.listening_store.as_ref() else {
         return listening_unavailable(&request_id);
     };
@@ -105,11 +119,15 @@ pub(super) async fn songs(State(state): State<AppState>, uri: Uri, headers: Head
         Err(_) => return listening_unavailable(&request_id),
     };
     let has_more = rows.len() > limit;
-    let items: Vec<ListeningSongDto> = rows
+    let items = match rows
         .into_iter()
         .take(limit)
-        .map(ListeningSongDto::from)
-        .collect();
+        .map(ListeningSongDto::try_from)
+        .collect::<Result<Vec<_>, ()>>()
+    {
+        Ok(items) => items,
+        Err(()) => return timestamp_unavailable(&request_id, "browser_listening_songs"),
+    };
     tracing::debug!(
         %request_id,
         endpoint = "browser_listening_songs",
@@ -130,7 +148,10 @@ pub(super) async fn songs(State(state): State<AppState>, uri: Uri, headers: Head
 }
 
 /// Authenticates a first-party browser request and returns the owner without exposing identity.
-async fn authenticate_browser_owner(
+///
+/// Shared with other owner-scoped browser read endpoints; the trusted proxy and cookie checks
+/// stay identical.
+pub(super) async fn authenticate_browser_owner(
     state: &AppState,
     headers: &HeaderMap,
     request_id: &str,
@@ -186,61 +207,6 @@ async fn authenticate_browser_owner(
     }
 }
 
-/// Parses and validates paging parameters, rejecting unknown, duplicate, or out-of-range input.
-fn parse_paging_query(uri: &Uri, allow_station: bool) -> Result<ParsedQuery, ()> {
-    let mut limit = None;
-    let mut offset = None;
-    let mut station_id = None;
-    if let Some(query) = uri.query() {
-        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-            match key.as_ref() {
-                "limit" => {
-                    if limit.is_some() {
-                        return Err(());
-                    }
-                    limit = Some(parse_bounded_integer(&value, 1, MAX_LISTENING_PAGE_LIMIT)?);
-                }
-                "offset" => {
-                    if offset.is_some() {
-                        return Err(());
-                    }
-                    offset = Some(parse_bounded_integer(&value, 0, MAX_LISTENING_PAGE_OFFSET)?);
-                }
-                "station_id" if allow_station => {
-                    if station_id.is_some() || validate_station_id(&value).is_err() {
-                        return Err(());
-                    }
-                    station_id = Some(value.into_owned());
-                }
-                _ => return Err(()),
-            }
-        }
-    }
-    Ok((limit, offset, station_id))
-}
-
-/// Parses a decimal query integer with a strict digit-only syntax and inclusive bounds.
-fn parse_bounded_integer(value: &str, minimum: usize, maximum: usize) -> Result<usize, ()> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(());
-    }
-    let parsed = value.parse::<usize>().map_err(|_| ())?;
-    (minimum..=maximum)
-        .contains(&parsed)
-        .then_some(parsed)
-        .ok_or(())
-}
-
-fn malformed_request(request_id: &str) -> Response {
-    error_response(
-        StatusCode::BAD_REQUEST,
-        "malformed_request",
-        "Query parameters are invalid.",
-        request_id,
-        json!({}),
-    )
-}
-
 fn listening_unavailable(request_id: &str) -> Response {
     error_response(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -251,10 +217,15 @@ fn listening_unavailable(request_id: &str) -> Response {
     )
 }
 
-fn rfc3339(instant: OffsetDateTime) -> String {
-    instant
-        .format(&Rfc3339)
-        .expect("listening timestamps are representable as RFC 3339")
+fn timestamp_unavailable(request_id: &str, endpoint: &'static str) -> Response {
+    tracing::warn!(
+        %request_id,
+        endpoint,
+        status = 503,
+        reason = "invalid_timestamp",
+        "listening timestamp could not be formatted"
+    );
+    listening_unavailable(request_id)
 }
 
 #[derive(Serialize)]
@@ -272,13 +243,15 @@ struct ListeningStationDto {
     last_observed_at: String,
 }
 
-impl From<ListeningStationSummary> for ListeningStationDto {
-    fn from(row: ListeningStationSummary) -> Self {
-        Self {
+impl TryFrom<ListeningStationSummary> for ListeningStationDto {
+    type Error = ();
+
+    fn try_from(row: ListeningStationSummary) -> Result<Self, Self::Error> {
+        Ok(Self {
             station_id: row.station_id,
             station_name: row.station_name,
-            last_observed_at: rfc3339(row.last_observed_at),
-        }
+            last_observed_at: format_rfc3339(row.last_observed_at)?,
+        })
     }
 }
 
@@ -302,17 +275,19 @@ struct ListeningSongDto {
     observed_until: Option<String>,
 }
 
-impl From<ListeningSongObservation> for ListeningSongDto {
-    fn from(row: ListeningSongObservation) -> Self {
-        Self {
+impl TryFrom<ListeningSongObservation> for ListeningSongDto {
+    type Error = ();
+
+    fn try_from(row: ListeningSongObservation) -> Result<Self, Self::Error> {
+        Ok(Self {
             id: row.id.to_string(),
             station_id: row.station_id,
             station_name: row.station_name,
             raw_title: row.raw_title,
             artist: row.artist,
             title: row.title,
-            observed_from: rfc3339(row.observed_from),
-            observed_until: row.observed_until.map(rfc3339),
-        }
+            observed_from: format_rfc3339(row.observed_from)?,
+            observed_until: row.observed_until.map(format_rfc3339).transpose()?,
+        })
     }
 }

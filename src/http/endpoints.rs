@@ -26,6 +26,10 @@ mod admin_metrics;
 mod auth;
 #[path = "browser_listening.rs"]
 mod browser_listening;
+#[path = "browser_query.rs"]
+mod browser_query;
+#[path = "browser_recording.rs"]
+mod browser_recording;
 #[path = "browser_sync.rs"]
 mod browser_sync;
 #[path = "catalog.rs"]
@@ -51,6 +55,8 @@ mod health;
 mod languages;
 #[path = "pairing.rs"]
 mod pairing;
+#[path = "recording_tap.rs"]
+mod recording_tap;
 #[path = "relay.rs"]
 mod relay;
 #[path = "endpoints/routes.rs"]
@@ -72,6 +78,10 @@ mod voice;
 mod yandex_home;
 
 pub use builder::RouterBuilder;
+pub use ha_bridge::{
+    BridgeRecording, RecordingBridgeError, RecordingBridgeHub, RecordingBridgeTimeouts,
+    RecordingCapabilities, RecordingReady, RecordingStartSpec,
+};
 pub use health::{HealthResponse, HealthStatus};
 
 /// Deterministic credential used only by convenience routers in offline tests and examples.

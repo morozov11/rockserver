@@ -1,10 +1,10 @@
-"""Push selected local HA observations to an owner-bound RockServer integration."""
+"""Push selected local HA observations and record tracks for RockServer."""
 
 import asyncio
 import logging
+import os
+from pathlib import Path
 import random
-import time
-from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from aiohttp import WSServerHandshakeError
@@ -14,13 +14,27 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
-from .normalization import sensor_reading, weather_reading
+from . import ffmpeg, media
+from .connection import (
+    FORECAST_REFRESH_SECONDS,
+    FRAME_PACING_SECONDS,
+    HEARTBEAT_SECONDS,
+    _connected,
+)
+from .session import AiohttpBridgeSocket
 
 DOMAIN = "rockserver_bridge"
 _LOGGER = logging.getLogger(__name__)
-HEARTBEAT_SECONDS = 30
-FORECAST_REFRESH_SECONDS = 900
-FRAME_PACING_SECONDS = 1.1
+DEFAULT_MEDIA_ROOT = media.DEFAULT_MEDIA_ROOT
+DEFAULT_FFMPEG_PATH = ffmpeg.DEFAULT_FFMPEG_PATH
+FORBIDDEN_MEDIA_ROOTS = frozenset({
+    "/", "/media", "/config", "/home", "/root", "/etc", "/usr", "/var", "/tmp",
+    "/mnt", "/opt", "/srv", "/run", "/boot", "/dev", "/proc", "/sys",
+})
+MEDIA_ROOT_ERROR_MESSAGE = (
+    "RockServer bridge media root must be a dedicated absolute subfolder such as "
+    "/media/rockserver, not a broad shared root"
+)
 
 CONFIG_SCHEMA = vol.Schema({
     vol.Optional(DOMAIN): vol.Schema({
@@ -28,8 +42,47 @@ CONFIG_SCHEMA = vol.Schema({
         vol.Required("credential"): cv.string,
         vol.Required("sensors"): vol.All(cv.ensure_list, [cv.string], vol.Length(max=128)),
         vol.Required("weather_entity"): cv.string,
+        vol.Optional("media_root", default=DEFAULT_MEDIA_ROOT): cv.string,
+        vol.Optional("ffmpeg_path", default=DEFAULT_FFMPEG_PATH): cv.string,
     })
 }, extra=vol.ALLOW_EXTRA)
+
+
+def _normalize_root_path(value):
+    normalized = os.path.normpath(str(value))
+    if normalized.startswith("//"):
+        normalized = "/" + normalized.lstrip("/")
+    return normalized
+
+
+def _valid_media_root(value):
+    """Accept an absolute dedicated media folder, never a broad shared root."""
+    if not isinstance(value, str) or not value or len(value) > 4096:
+        return False
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return False
+    try:
+        if not (value.startswith("/") or Path(value).is_absolute()):
+            return False
+        candidates = {_normalize_root_path(value)}
+        candidates.add(_normalize_root_path(Path(value).resolve(strict=False)))
+    except (OSError, ValueError):
+        return False
+    for candidate in candidates:
+        if candidate in FORBIDDEN_MEDIA_ROOTS:
+            return False
+        parsed = Path(candidate)
+        if parsed == parsed.parent:
+            return False
+    return True
+
+
+def _valid_ffmpeg_path(value):
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= 4096
+        and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+    )
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -47,8 +100,17 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             or not weather_entity.startswith("weather.")):
         _LOGGER.error("RockServer bridge entity selection is invalid")
         return False
+    media_root = options.get("media_root", DEFAULT_MEDIA_ROOT)
+    ffmpeg_path = options.get("ffmpeg_path", DEFAULT_FFMPEG_PATH)
+    if not _valid_media_root(media_root):
+        _LOGGER.error(MEDIA_ROOT_ERROR_MESSAGE)
+        return False
+    if not _valid_ffmpeg_path(ffmpeg_path):
+        _LOGGER.error("RockServer bridge ffmpeg path is invalid")
+        return False
     task = hass.async_create_background_task(
-        _run(hass, options["server_url"], options["credential"], sensors, weather_entity),
+        _run(hass, options["server_url"], options["credential"], sensors, weather_entity,
+             media_root, ffmpeg_path),
         "RockServer Home Assistant bridge",
     )
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, lambda _: task.cancel())
@@ -58,8 +120,17 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_setup_entry(hass, entry) -> bool:
     """Start an outbound bridge configured entirely through the HA integration UI."""
     options = {**entry.data, **entry.options}
+    media_root = options.get("media_root") or DEFAULT_MEDIA_ROOT
+    ffmpeg_path = options.get("ffmpeg_path") or DEFAULT_FFMPEG_PATH
+    if not _valid_media_root(media_root):
+        _LOGGER.error(MEDIA_ROOT_ERROR_MESSAGE)
+        return False
+    if not _valid_ffmpeg_path(ffmpeg_path):
+        _LOGGER.error("RockServer bridge ffmpeg path is invalid")
+        return False
     task = hass.async_create_background_task(
-        _run(hass, options["server_url"], options["credential"], None, None),
+        _run(hass, options["server_url"], options["credential"], None, None,
+             media_root, ffmpeg_path),
         "RockServer Home Assistant bridge",
     )
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = task
@@ -80,7 +151,16 @@ async def async_unload_entry(hass, entry) -> bool:
     return True
 
 
-async def _run(hass, server_url, credential, local_sensors, local_weather):
+async def _run(
+    hass,
+    server_url,
+    credential,
+    local_sensors,
+    local_weather,
+    media_root=DEFAULT_MEDIA_ROOT,
+    ffmpeg_path=DEFAULT_FFMPEG_PATH,
+    probe_runner=None,
+):
     """Reconnect with bounded jitter and resync from HA state on every connection."""
     pending = {}
     changed = asyncio.Event()
@@ -97,12 +177,27 @@ async def _run(hass, server_url, credential, local_sensors, local_weather):
     session = async_get_clientsession(hass)
     delay = 1.0
     try:
+        try:
+            await asyncio.to_thread(media.cleanup_part_files, media_root)
+        except Exception as error:
+            _LOGGER.warning("RockServer bridge media cleanup failed (%s)", type(error).__name__)
         while True:
             try:
                 # Application heartbeat frames keep the session alive; protocol PING frames are avoided.
                 async with session.ws_connect(server_url, headers={"Authorization": f"Bearer {credential}"},
                                               max_msg_size=65536, timeout=15) as ws:
-                    await _connected(hass, ws, pending, changed, local_sensors, local_weather, selected)
+                    await _connected(
+                        hass,
+                        AiohttpBridgeSocket(ws),
+                        pending,
+                        changed,
+                        local_sensors,
+                        local_weather,
+                        selected,
+                        media_root=media_root,
+                        ffmpeg_path=ffmpeg_path,
+                        probe_runner=probe_runner,
+                    )
                 delay = 1.0
             except asyncio.CancelledError:
                 raise
@@ -115,82 +210,3 @@ async def _run(hass, server_url, credential, local_sensors, local_weather):
             await asyncio.sleep(delay + random.uniform(0, min(delay / 4, 5)))
     finally:
         unsubscribe()
-
-
-async def _exchange(ws, payload, expected):
-    """Send one bounded frame and require the matching server response."""
-    await ws.send_json(payload)
-    reply = await asyncio.wait_for(ws.receive_json(), 15)
-    if reply.get("type") != expected:
-        raise RuntimeError("unexpected RockServer bridge reply")
-    if expected == "integration.ack" and reply.get("revision") != payload["revision"]:
-        raise RuntimeError("RockServer bridge revision mismatch")
-    return reply
-
-
-async def _connected(hass, ws, pending, changed, local_sensors, local_weather, selected=None):
-    """Send a full snapshot, then coalesced changes, weather and heartbeat."""
-    welcome = await _exchange(ws, {"type": "integration.hello", "protocol_version": 1}, "integration.welcome")
-    sensors = set(welcome["allowed_sensors"]) if local_sensors is None else local_sensors.intersection(welcome["allowed_sensors"])
-    weather_entity = welcome["weather_entity"] if local_weather is None else (local_weather if welcome["weather_entity"] == local_weather else None)
-    if selected is not None:
-        selected.clear()
-        selected.update(sensors)
-        if weather_entity:
-            selected.add(weather_entity)
-    revision = 1
-    pending.clear()
-    changed.clear()
-    await _exchange(ws, {"type": "integration.snapshot", "revision": revision,
-                         "sensors": [sensor_reading(entity_id, hass.states.get(entity_id))
-                                     for entity_id in sorted(sensors)]}, "integration.ack")
-    last_forecast = None
-    forecast = []
-    forecast_observed_at = None
-    last_sent = time.monotonic()
-    last_heartbeat = last_sent
-    while True:
-        weather_changed = weather_entity in pending
-        due = last_forecast is None or time.monotonic() - last_forecast >= FORECAST_REFRESH_SECONDS
-        if weather_entity and (weather_changed or due):
-            if due:
-                try:
-                    result = await hass.services.async_call("weather", "get_forecasts", {"type": "daily"},
-                                                            target={"entity_id": weather_entity},
-                                                            blocking=True, return_response=True)
-                    entry = result.get(weather_entity) if isinstance(result, dict) else None
-                    fresh = entry.get("forecast") if isinstance(entry, dict) else None
-                    if isinstance(fresh, list):
-                        forecast = fresh
-                        forecast_observed_at = datetime.now(timezone.utc).isoformat()
-                except asyncio.CancelledError:
-                    raise
-                except Exception as error:
-                    _LOGGER.warning("RockServer bridge forecast refresh failed (%s)", type(error).__name__)
-                last_forecast = time.monotonic()
-            revision += 1
-            await asyncio.sleep(max(0, last_sent + FRAME_PACING_SECONDS - time.monotonic()))
-            await _exchange(ws, {"type": "integration.weather", "revision": revision,
-                                 "weather": weather_reading(weather_entity, hass.states.get(weather_entity), forecast, forecast_observed_at)},
-                            "integration.ack")
-            last_sent = time.monotonic()
-        changes = {entity: state for entity, state in pending.items() if entity in sensors}
-        pending.clear()
-        changed.clear()
-        if changes:
-            revision += 1
-            await asyncio.sleep(max(0, last_sent + FRAME_PACING_SECONDS - time.monotonic()))
-            await _exchange(ws, {"type": "integration.state", "revision": revision,
-                                 "sensors": [sensor_reading(entity, state) for entity, state in sorted(changes.items())]},
-                            "integration.ack")
-            last_sent = time.monotonic()
-        now = time.monotonic()
-        if now - last_heartbeat >= HEARTBEAT_SECONDS:
-            await _exchange(ws, {"type": "integration.heartbeat"}, "integration.heartbeat")
-            last_heartbeat = time.monotonic()
-            continue
-        try:
-            await asyncio.wait_for(changed.wait(), timeout=max(0.0, last_heartbeat + HEARTBEAT_SECONDS - now))
-        except asyncio.TimeoutError:
-            await _exchange(ws, {"type": "integration.heartbeat"}, "integration.heartbeat")
-            last_heartbeat = time.monotonic()

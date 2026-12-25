@@ -70,6 +70,9 @@ pub struct RouterBuilder {
     listening_store: Option<Arc<dyn crate::listening::ListeningStore>>,
     listening_queue_capacity: usize,
     spawn_listening_maintenance: bool,
+    recording_store: Option<Arc<dyn crate::recording::RecordingStore>>,
+    recording_bridge: Option<super::RecordingBridgeHub>,
+    recording_settings_poll_interval: Option<Duration>,
 }
 
 impl Default for RouterBuilder {
@@ -103,6 +106,9 @@ impl Default for RouterBuilder {
             listening_store: None,
             listening_queue_capacity: crate::listening::DEFAULT_EVENT_QUEUE_CAPACITY,
             spawn_listening_maintenance: false,
+            recording_store: None,
+            recording_bridge: None,
+            recording_settings_poll_interval: None,
         }
     }
 }
@@ -177,6 +183,9 @@ impl RouterBuilder {
         self.listening_store = Some(Arc::new(
             crate::persistence::PostgresListeningStore::from_pool(account_store.pool()),
         ));
+        self.recording_store = Some(Arc::new(
+            crate::persistence::PostgresRecordingStore::from_pool(account_store.pool()),
+        ));
         self.spawn_listening_maintenance = true;
         self.browser_session_resolver = Some(Arc::new(account_store.clone()));
         self.account_store = Some(account_store);
@@ -204,6 +213,43 @@ impl RouterBuilder {
         store: Arc<dyn crate::listening::ListeningStore>,
     ) -> Self {
         self.listening_store = Some(store);
+        self
+    }
+
+    /// Sets the track-recording setting and finalized metadata store.
+    ///
+    /// Isolated tests inject [`crate::recording::InMemoryRecordingStore`] or a failing fake;
+    /// production derives PostgreSQL persistence from the account store pool.
+    pub fn with_recording_store(
+        mut self,
+        store: Arc<dyn crate::recording::RecordingStore>,
+    ) -> Self {
+        self.recording_store = Some(store);
+        self
+    }
+
+    /// Sets the process-local v2 bridge registry, primarily for deterministic tests.
+    ///
+    /// Production uses the default hub created with the router.
+    pub fn with_recording_bridge(mut self, hub: super::RecordingBridgeHub) -> Self {
+        self.recording_bridge = Some(hub);
+        self
+    }
+
+    /// Overrides the bounded `record_tracks` settings poll interval for relay recording taps.
+    ///
+    /// Production uses a two-second interval; deterministic tests use short intervals to
+    /// exercise mid-session enable/disable without per-chunk store reads.
+    pub fn with_recording_settings_poll_interval(mut self, interval: Duration) -> Self {
+        self.recording_settings_poll_interval = Some(interval);
+        self
+    }
+
+    /// Overrides the relay ICY title staleness window, primarily for deterministic tests.
+    ///
+    /// Production uses the fixed 120-second listening/recording staleness window.
+    pub fn with_relay_title_stale(mut self, stale_after: Duration) -> Self {
+        self.relay.title_stale = stale_after;
         self
     }
 
@@ -378,8 +424,17 @@ impl RouterBuilder {
                     Arc::clone(&metrics),
                 )
             }
-            None => crate::listening::ListeningRecorder::noop(metrics),
+            None => crate::listening::ListeningRecorder::noop(Arc::clone(&metrics)),
         };
+        let recording_bridge = self.recording_bridge.unwrap_or_default();
+        let recording_tap = super::recording_tap::RecordingService::new(
+            self.ha_bridge.clone(),
+            self.recording_store.clone(),
+            recording_bridge.clone(),
+            metrics,
+            self.recording_settings_poll_interval
+                .unwrap_or(super::recording_tap::DEFAULT_SETTINGS_POLL_INTERVAL),
+        );
 
         AppState {
             search_service,
@@ -413,6 +468,9 @@ impl RouterBuilder {
             relay: self.relay,
             listening,
             listening_store,
+            recording_store: self.recording_store,
+            recording_bridge,
+            recording_tap,
             browser_session_resolver: self.browser_session_resolver,
         }
     }

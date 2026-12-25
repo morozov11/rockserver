@@ -1,11 +1,11 @@
 {
   "config": {
-    "step": {"user": {"title": "RockServer", "description": "Paste the key issued in your RockServer account.", "data": {"server_url": "RockServer WSS address", "credential": "Access key"}}},
-    "error": {"invalid_credentials": "Use the WSS bridge address and the key issued in RockServer."},
+    "step": {"user": {"title": "RockServer", "description": "Paste the key issued in your RockServer account.", "data": {"server_url": "RockServer WSS address", "credential": "Access key", "media_root": "Media library folder for saved tracks", "ffmpeg_path": "ffmpeg executable path or name"}}},
+    "error": {"invalid_credentials": "Use the WSS bridge address and the key issued in RockServer.", "invalid_media_root": "Use a dedicated absolute media subfolder such as /media/rockserver, not a broad shared root.", "invalid_ffmpeg_path": "Use a non-empty ffmpeg path or command name."},
     "abort": {"already_configured": "RockServer is already configured."}
   },
   "options": {
-    "step": {"init": {"title": "Replace RockServer key", "data": {"server_url": "RockServer WSS address", "credential": "New access key"}}},
-    "error": {"invalid_credentials": "Use the WSS bridge address and the new key issued in RockServer."}
+    "step": {"init": {"title": "Replace RockServer key", "data": {"server_url": "RockServer WSS address", "credential": "New access key", "media_root": "Media library folder for saved tracks", "ffmpeg_path": "ffmpeg executable path or name"}}},
+    "error": {"invalid_credentials": "Use the WSS bridge address and the new key issued in RockServer.", "invalid_media_root": "Use a dedicated absolute media subfolder such as /media/rockserver, not a broad shared root.", "invalid_ffmpeg_path": "Use a non-empty ffmpeg path or command name."}
   }
 }

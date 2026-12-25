@@ -15,7 +15,12 @@ export type YandexHomeSensorsResponse = { devices: YandexHomeDevice[]; sensors: 
 export type HaSensor = { entity_id: string; display_name: string; value: number | null; unit: string | null; device_class: string | null; quality: "ok" | "unknown" | "unavailable"; observed_at: string; received_at: string; status: "fresh" | "stale" | "unavailable" };
 export type HaForecastDay = { datetime: string; condition: string | null; temperature: number | null; templow: number | null; precipitation: number | null };
 export type HaWeather = { entity_id: string; condition: string | null; temperature: number | null; temperature_unit: string | null; humidity: number | null; wind_speed: number | null; wind_speed_unit: string | null; quality: "ok" | "unknown" | "unavailable"; observed_at: string; forecast_observed_at: string | null; forecast: HaForecastDay[]; received_at: string; status: "fresh" | "stale" | "unavailable"; forecast_status: "fresh" | "stale" | "unavailable"; online: boolean };
-export type HaOverview = { connected: boolean; online: boolean; allowed_sensors: string[]; weather_entity: string | null; sensors: HaSensor[]; weather: HaWeather | null };
+export type RecordingCapability = "passthrough" | "ogg_transcode";
+export type RecordingStatus = { enabled: boolean; bridge_online: boolean; capabilities: RecordingCapability[]; ready: boolean; reason: "store_unavailable" | "integration_not_connected" | "disabled" | "bridge_offline" | "capability_missing" | null };
+export type HaOverview = { connected: boolean; online: boolean; allowed_sensors: string[]; weather_entity: string | null; sensors: HaSensor[]; weather: HaWeather | null; recording: RecordingStatus };
+export type RecordingItem = { id: string; station_id: string; station_name: string | null; raw_title: string; artist: string | null; title: string | null; storage_mode: "passthrough" | "ogg_transcode"; source_codec: "mp3" | "aac" | "vorbis" | "opus"; format: "mp3" | "aac"; mime: "audio/mpeg" | "audio/aac"; bitrate_bps: number; recorded_at: string; duration_ms: number; byte_size: number; relative_path: string };
+export type RecordingsPage = { recordings: RecordingItem[]; limit: number; offset: number; has_more: boolean };
+export type RecordingPage = RecordingsPage;
 export type AdminPage<T> = { items: T[]; limit: number; offset: number; has_more: boolean };
 export type AdminDevice = { product: "RockCast" | "RockMobile"; device_type: string; display_name: string; status: string; created_at: string; last_seen_at?: string };
 export type AdminAuditEntry = { occurred_at: string; action: string; outcome: string };
@@ -59,6 +64,12 @@ export const api = {
   issueHomeAssistantCredential(selection: { sensors: string[]; weather_entity: string }, csrfToken: string) { return request<{ credential: string }>("/api/v1/browser/home-assistant/credential", { method: "POST", headers: { "X-CSRF-Token": csrfToken }, body: JSON.stringify(selection) }); },
   updateHomeAssistantSelection(selection: { sensors: string[]; weather_entity: string }, csrfToken: string) { return request<void>("/api/v1/browser/home-assistant/selection", { method: "PUT", headers: { "X-CSRF-Token": csrfToken }, body: JSON.stringify(selection) }); },
   revokeHomeAssistant(csrfToken: string) { return request<void>("/api/v1/browser/home-assistant", { method: "DELETE", headers: { "X-CSRF-Token": csrfToken } }); },
+  setHomeAssistantRecording(enabled: boolean, csrfToken: string) { return request<void>("/api/v1/browser/home-assistant/recording", { method: "PUT", headers: { "X-CSRF-Token": csrfToken }, body: JSON.stringify({ enabled }) }); },
+  listRecordings({ stationId, limit = 20, offset = 0 }: { stationId?: string; limit?: number; offset?: number } = {}) {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (stationId !== undefined) params.set("station_id", stationId);
+    return request<RecordingsPage>(`/api/v1/browser/recordings?${params}`);
+  },
   disconnectYandexHome(csrfToken: string) { return request<void>("/api/v1/browser/yandex-home", { method: "DELETE", headers: { "X-CSRF-Token": csrfToken } }); },
   renameDevice(deviceId: string, device_display_name: string, csrfToken: string) { return request<void>(`/api/v1/browser/devices/${encodeURIComponent(deviceId)}`, { method: "PATCH", headers: { "X-CSRF-Token": csrfToken }, body: JSON.stringify({ device_display_name }) }); },
   revokeDevice(deviceId: string, csrfToken: string) { return request<void>(`/api/v1/browser/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE", headers: { "X-CSRF-Token": csrfToken } }); },

@@ -50,6 +50,8 @@ pub mod persistence;
 pub mod personal_data;
 /// External catalog providers used only by explicit background workflows.
 pub mod providers;
+/// Owner-only track-recording metadata, bounded audio pipeline, and composition state machine.
+pub mod recording;
 /// Deterministic station-search domain and catalog boundary.
 pub mod search;
 /// Persistent, atomic storage for normalized station-icon artifacts.

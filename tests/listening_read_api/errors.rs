@@ -2,10 +2,68 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use axum::http::StatusCode;
-use rockserver::http::RouterBuilder;
+use rockserver::{
+    http::RouterBuilder,
+    listening::{
+        ListeningError, ListeningEvent, ListeningSongObservation, ListeningStationSummary,
+        ListeningStore, RecordOutcome, SessionSweep,
+    },
+};
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 use super::common::*;
+
+struct ExtremeTimestampListeningStore;
+
+#[async_trait]
+impl ListeningStore for ExtremeTimestampListeningStore {
+    async fn apply(&self, _: ListeningEvent) -> Result<RecordOutcome, ListeningError> {
+        Err(ListeningError::Database)
+    }
+
+    async fn close_stale_sessions(
+        &self,
+        _: OffsetDateTime,
+    ) -> Result<SessionSweep, ListeningError> {
+        Ok(SessionSweep::default())
+    }
+
+    async fn list_stations_for_user(
+        &self,
+        _: Uuid,
+        _: usize,
+        _: usize,
+    ) -> Result<Vec<ListeningStationSummary>, ListeningError> {
+        Ok(vec![ListeningStationSummary {
+            station_id: "station-alpha".into(),
+            station_name: Some("Alpha Radio".into()),
+            last_observed_at: time::Date::MIN.midnight().assume_utc(),
+        }])
+    }
+
+    async fn list_songs_for_user(
+        &self,
+        _: Uuid,
+        _: Option<&str>,
+        _: usize,
+        _: usize,
+    ) -> Result<Vec<ListeningSongObservation>, ListeningError> {
+        let extreme = time::Date::MIN.midnight().assume_utc();
+        Ok(vec![ListeningSongObservation {
+            id: Uuid::from_u128(1),
+            station_id: "station-alpha".into(),
+            station_name: Some("Alpha Radio".into()),
+            raw_title: "Extreme Timestamp".into(),
+            artist: None,
+            title: None,
+            observed_from: extreme,
+            observed_until: Some(extreme),
+        }])
+    }
+}
 
 #[tokio::test]
 async fn endpoints_require_trusted_proxy_browser_cookie_and_auth_store() {
@@ -99,6 +157,22 @@ async fn missing_or_failing_listening_store_returns_503_without_details() {
             assert!(!serialized.contains(secret), "error leaked {secret}");
         }
     }
+
+    let extreme = router_with_store(Arc::new(ExtremeTimestampListeningStore));
+    for path in [
+        "/api/v1/browser/listening/stations",
+        "/api/v1/browser/listening/songs",
+    ] {
+        let response = send(
+            &extreme,
+            browser_request(path, Some(COOKIE_A), Some(PROXY_TOKEN)),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = json_body(response).await;
+        assert_eq!(body["code"], "service_unavailable");
+        assert_eq!(body["details"], serde_json::json!({}));
+    }
 }
 
 #[tokio::test]
@@ -117,6 +191,12 @@ async fn malformed_query_parameters_are_rejected_with_400_contract() {
         "/api/v1/browser/listening/songs?station_id=",
         "/api/v1/browser/listening/songs?station_id=bad%0Avalue",
         "/api/v1/browser/listening/songs?station_id=bad%0Dvalue",
+        "/api/v1/browser/listening/songs?station_id=%FF%FE",
+        "/api/v1/browser/listening/songs?station_id=%ZZ",
+        "/api/v1/browser/listening/songs?station_id=bad%",
+        "/api/v1/browser/listening/songs?station_id=bad%2",
+        "/api/v1/browser/listening/songs?station_id=%C3%28",
+        "/api/v1/browser/listening/songs?limit=%FF",
         "/api/v1/browser/listening/stations?station_id=station-alpha",
         "/api/v1/browser/listening/stations?limit=1&station_id=station-alpha",
         "/api/v1/browser/listening/stations?limit=0",
@@ -164,6 +244,7 @@ async fn malformed_query_parameters_are_rejected_with_400_contract() {
     for path in [
         "/api/v1/browser/listening/songs?limit=1&offset=0",
         "/api/v1/browser/listening/songs?limit=50&offset=10000",
+        "/api/v1/browser/listening/songs?station_id=%D1%81%D1%82%D0%B0%D0%BD%D1%86%D0%B8%D1%8F",
         "/api/v1/browser/listening/stations?limit=50&offset=10000",
     ] {
         let response = send(

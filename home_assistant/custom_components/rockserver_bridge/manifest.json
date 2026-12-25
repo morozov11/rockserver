@@ -1,7 +1,7 @@
 {
   "domain": "rockserver_bridge",
   "name": "RockServer Bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "documentation": "https://rockplatform.win",
   "requirements": [],
   "codeowners": [],

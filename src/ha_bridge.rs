@@ -403,7 +403,8 @@ pub enum IngestOutcome {
 /// Durable bridge storage, also implemented by deterministic test fakes.
 #[async_trait]
 pub trait BridgeStore: Send + Sync {
-    /// Creates or replaces one owner's credential and exact publication policy.
+    /// Creates or replaces one owner's credential and exact publication policy, resetting the
+    /// optional track-recording opt-in to disabled.
     async fn provision(
         &self,
         user_id: Uuid,

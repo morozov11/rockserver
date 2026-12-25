@@ -9,6 +9,7 @@ mod import_postgres;
 mod listening_postgres;
 mod personal_data_postgres;
 mod postgres;
+mod recording_postgres;
 mod search_postgres;
 
 use std::{env, io, sync::Arc};
@@ -30,6 +31,7 @@ pub use import_postgres::{OwnedCatalogReplacement, PostgresImportStore};
 pub use listening_postgres::PostgresListeningStore;
 pub use personal_data_postgres::PostgresPersonalDataStore;
 pub use postgres::PostgresStationRepository;
+pub use recording_postgres::PostgresRecordingStore;
 pub use search_postgres::{ann_branch, executed_branches};
 
 use crate::search::StationRepository;

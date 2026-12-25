@@ -1,5 +1,25 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, type HaOverview, type HaWeather } from "../api";
+import {
+  beginOverviewLoad,
+  canToggleRecording,
+  clearRecordingNotice,
+  finishHomeAssistantMutation,
+  finishOverviewLoad,
+  initialHomeAssistantState,
+  isHomeAssistantMutationBusy,
+  recordingOggTranscodeHint,
+  recordingPassthroughHint,
+  recordingPutFailed,
+  recordingPutSucceeded,
+  recordingReasonHint,
+  recordingRefreshFailed,
+  startHomeAssistantMutation,
+  unmountHomeAssistant,
+  type HomeAssistantMutationKind,
+  type HomeAssistantState,
+  type OverviewLoadOutcome,
+} from "../homeAssistantRecording";
 import { formatDate } from "./HardwareHud";
 
 const WEATHER: Record<string, string> = {
@@ -47,72 +67,141 @@ function WeatherDetails({ weather }: { weather: HaWeather }) {
 
 /** Shows the owner's HA readings and browser-managed connection settings. */
 export function HomeAssistantCard({ csrf }: { csrf: string }) {
-  const [data, setData] = useState<HaOverview | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<HomeAssistantState>(() => initialHomeAssistantState());
+  const stateRef = useRef(state);
   const [message, setMessage] = useState("");
   const [credential, setCredential] = useState<string | null>(null);
   const [sensorIds, setSensorIds] = useState("");
   const [weatherId, setWeatherId] = useState("");
+  const { data, loading, error } = state;
+  const mutationBusy = isHomeAssistantMutationBusy(state);
 
-  const load = async () => {
-    setLoading(true);
-    setError(false);
+  // Applies pure card transitions against the synchronous ref so rapid clicks and
+  // late async responses can never overwrite newer state or leave loading stuck.
+  const apply = (update: (current: HomeAssistantState) => HomeAssistantState): HomeAssistantState => {
+    const current = stateRef.current;
+    const next = update(current);
+    stateRef.current = next;
+    if (next !== current) setState(next);
+    return next;
+  };
+
+  // Sequence-guarded overview loader: silent refreshes after a toggle never clobber
+  // newer overviews or unsaved sensor/weather edits in the form.
+  const load = async (
+    { silent = false, preserveSelection = false }: { silent?: boolean; preserveSelection?: boolean } = {}
+  ): Promise<OverviewLoadOutcome> => {
+    const started = beginOverviewLoad(stateRef.current, silent);
+    if (started.seq < 0) return "superseded";
+    apply(() => started.state);
     try {
       const overview = await api.homeAssistant();
-      setData(overview);
-      setSensorIds(overview.allowed_sensors.join("\n"));
-      setWeatherId(overview.weather_entity ?? "");
+      const finished = finishOverviewLoad(stateRef.current, started.seq, overview, silent);
+      apply(() => finished.state);
+      if (finished.outcome === "ok" && !preserveSelection) {
+        setSensorIds(overview.allowed_sensors.join("\n"));
+        setWeatherId(overview.weather_entity ?? "");
+      }
+      return finished.outcome;
+    } catch {
+      const finished = finishOverviewLoad(stateRef.current, started.seq, null, silent);
+      apply(() => finished.state);
+      return finished.outcome;
     }
-    catch { setError(true); }
-    finally { setLoading(false); }
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    return () => {
+      stateRef.current = unmountHomeAssistant(stateRef.current);
+    };
+  }, []);
+
+  const beginMutation = (kind: HomeAssistantMutationKind): boolean => {
+    const started = startHomeAssistantMutation(stateRef.current, kind);
+    if (!started) return false;
+    apply(() => started);
+    return true;
+  };
+  const endMutation = (kind: HomeAssistantMutationKind) => {
+    apply((current) => finishHomeAssistantMutation(current, kind));
+  };
+  const ifMounted = (update: () => void) => {
+    if (stateRef.current.mounted) update();
+  };
 
   const issue = async () => {
+    if (loading || mutationBusy) return;
     if (data?.connected && !window.confirm("Заменить ключ Home Assistant? Старый ключ сразу перестанет работать.")) return;
-    setBusy(true);
+    if (!beginMutation("general")) return;
     setMessage("");
     setCredential(null);
     try {
       const sensors = sensorIds.split(/[,\n]/).map((id) => id.trim()).filter(Boolean);
       const response = await api.issueHomeAssistantCredential({ sensors, weather_entity: weatherId.trim() }, csrf);
-      setCredential(response.credential);
+      ifMounted(() => setCredential(response.credential));
       await load();
-    } catch { setMessage("Не удалось выдать ключ. Проверьте ID датчиков и погоды."); }
-    finally { setBusy(false); }
+    } catch { ifMounted(() => setMessage("Не удалось выдать ключ. Проверьте ID датчиков и погоды.")); }
+    finally { endMutation("general"); }
   };
 
   const saveSelection = async () => {
-    setBusy(true);
+    if (loading || mutationBusy) return;
+    if (!beginMutation("general")) return;
     setMessage("");
     try {
       const sensors = sensorIds.split(/[,\n]/).map((id) => id.trim()).filter(Boolean);
       await api.updateHomeAssistantSelection({ sensors, weather_entity: weatherId.trim() }, csrf);
       await load();
-      setMessage("Список сохранён. Home Assistant переподключится с тем же ключом; прежние показания очищены.");
+      ifMounted(() => setMessage("Список сохранён. Home Assistant переподключится с тем же ключом; прежние показания очищены."));
     } catch (error) {
       const code = (error as { code?: string } | null)?.code;
-      setMessage(code === "authentication_required" || code === "csrf_failed"
+      ifMounted(() => setMessage(code === "authentication_required" || code === "csrf_failed"
         ? "Сессия кабинета устарела. Обновите страницу или войдите снова и повторите сохранение. Ключ HA менять не нужно."
         : code === "invalid_selection" || code === "invalid_request"
           ? "Не удалось сохранить список. Проверьте ID датчиков и погоды."
-          : "Не удалось сохранить список. Попробуйте ещё раз.");
+          : "Не удалось сохранить список. Попробуйте ещё раз."));
     }
-    finally { setBusy(false); }
+    finally { endMutation("general"); }
+  };
+
+  const toggleRecording = async () => {
+    if (!canToggleRecording(stateRef.current)) return;
+    const recording = stateRef.current.data!.recording;
+    const next = !recording.enabled;
+    if (!beginMutation("recording")) return;
+    try {
+      await api.setHomeAssistantRecording(next, csrf);
+      const connected = stateRef.current.data?.connected ?? false;
+      apply((current) => recordingPutSucceeded(current, next, connected));
+      const outcome = await load({ silent: true, preserveSelection: true });
+      if (outcome === "failed") apply(recordingRefreshFailed);
+      // "ok" and "superseded" keep the immediate PUT success confirmation.
+    } catch (caught) {
+      apply((current) => recordingPutFailed(current, caught));
+    } finally {
+      endMutation("recording");
+    }
   };
 
   const revoke = async () => {
+    if (loading || mutationBusy) return;
     if (!window.confirm("Отключить Home Assistant? Ключ будет отозван, показания исчезнут из кабинета.")) return;
-    setBusy(true);
+    if (!beginMutation("general")) return;
     setMessage("");
     setCredential(null);
     try { await api.revokeHomeAssistant(csrf); await load(); }
-    catch { setMessage("Не удалось отключить Home Assistant."); }
-    finally { setBusy(false); }
+    catch { ifMounted(() => setMessage("Не удалось отключить Home Assistant.")); }
+    finally { endMutation("general"); }
   };
 
+  const refreshOverview = () => {
+    const current = stateRef.current;
+    if (current.loading || isHomeAssistantMutationBusy(current)) return;
+    apply(clearRecordingNotice);
+    void load();
+  };
+
+  const toggleBlocked = !canToggleRecording(state);
   const label = loading ? "Загрузка" : error ? "Ошибка" : !data?.connected ? "Не подключён" : data.online ? "На связи" : "Нет связи";
   const serverUrl = `wss://${location.host}/api/v1/integrations/home-assistant/connect`;
   return (
@@ -137,21 +226,70 @@ export function HomeAssistantCard({ csrf }: { csrf: string }) {
               </ul> : <p class="yh-hint">Разрешённые датчики ещё не прислали показания.</p>}
               {data.weather ? <WeatherDetails weather={data.weather} /> : <p class="yh-hint">Погодные данные ещё не получены.</p>}
             </>}
+        {!loading && !error && data?.recording && (
+          <div class="ha-recording-panel" role="group" aria-label="Сохранение треков">
+            <div class="ha-recording-header">
+              <div class="ha-recording-copy">
+                <h3>Сохранять треки</h3>
+                <p class="yh-hint">
+                  Запись идёт только при подключённом Home Assistant и во время прослушивания станций
+                  через RockServer. Файлы сохраняются в папку медиатеки Home Assistant
+                  (по умолчанию /media/rockserver); слушайте их в HA Media Browser. MP3/AAC пишутся без
+                  перекодирования, OGG/Opus перекодируются в MP3 на стороне HA, если бридж
+                  поддерживает транскодер и в HA доступен рабочий ffmpeg.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class={`ha-recording-switch ${data.recording.enabled ? "on" : ""}`}
+                aria-checked={data.recording.enabled}
+                aria-label="Сохранять треки"
+                aria-disabled={toggleBlocked}
+                aria-busy={state.recordingBusy}
+                onClick={() => void toggleRecording()}
+              >
+                <span class="ha-recording-switch-track" aria-hidden="true">
+                  <span class="ha-recording-switch-thumb" />
+                </span>
+                <span class="ha-recording-switch-text" aria-hidden="true">
+                  {state.recordingBusy ? "Сохранение…" : data.recording.enabled ? "Включено" : "Выключено"}
+                </span>
+              </button>
+            </div>
+            <ul class="ha-recording-status">
+              <li><span>Запись</span><strong>{data.recording.enabled ? "включена" : "выключена"}</strong></li>
+              <li><span>Бридж HA</span><strong>{data.recording.bridge_online ? "на связи" : "не в сети"}</strong></li>
+              <li><span>MP3/AAC</span><strong>{recordingPassthroughHint(data.recording)}</strong></li>
+              <li><span>OGG/Opus</span><strong>{recordingOggTranscodeHint(data.recording)}</strong></li>
+              <li><span>Готовность</span><strong>{data.recording.ready ? "готова к записи" : "не готова"}</strong></li>
+            </ul>
+            <p class="yh-hint">{recordingReasonHint(data.recording)}</p>
+            {state.recordingNotice && (
+              <p
+                class={`ha-recording-notice ${state.recordingNotice.tone === "alert" ? "error" : ""}`}
+                role={state.recordingNotice.tone}
+              >
+                {state.recordingNotice.text}
+              </p>
+            )}
+          </div>
+        )}
         <div class="ha-settings">
           <h3>Подключение и доступ</h3>
           <label>Датчики HA, по одному ID в строке
-            <textarea value={sensorIds} onInput={(event) => setSensorIds(event.currentTarget.value)} rows={3} placeholder="sensor.room_temperature" disabled={busy} />
+            <textarea value={sensorIds} onInput={(event) => setSensorIds(event.currentTarget.value)} rows={3} placeholder="sensor.room_temperature" disabled={mutationBusy} />
           </label>
           <label>Погода HA
-            <input value={weatherId} onInput={(event) => setWeatherId(event.currentTarget.value)} placeholder="weather.home" disabled={busy} />
+            <input value={weatherId} onInput={(event) => setWeatherId(event.currentTarget.value)} placeholder="weather.home" disabled={mutationBusy} />
           </label>
           <p class="yh-hint">ID сущностей можно скопировать в HA: Инструменты разработчика → Состояния. В HA укажите адрес <code>{serverUrl}</code>.</p>
           {credential && <div class="ha-credential" role="status"><p>Новый ключ доступа. Скопируйте его сейчас: после закрытия страницы он больше не показывается.</p><input readOnly value={credential} aria-label="Ключ доступа RockServer для HA" /><button type="button" class="secondary" onClick={() => void navigator.clipboard.writeText(credential)}>Скопировать ключ</button><button type="button" class="secondary" onClick={() => setCredential(null)}>Скрыть ключ</button></div>}
           {message && <p class="yh-hint" role="alert">{message}</p>}
-          <div class="yandex-actions-row">{data?.connected && <button type="button" onClick={() => void saveSelection()} disabled={busy || loading}>Сохранить список</button>}<button type="button" class={data?.connected ? "secondary" : undefined} onClick={() => void issue()} disabled={busy || loading}>{data?.connected ? "Заменить ключ" : "Получить ключ"}</button>{data?.connected && <button type="button" class="secondary" onClick={() => void revoke()} disabled={busy}>Отключить</button>}</div>
+          <div class="yandex-actions-row">{data?.connected && <button type="button" onClick={() => void saveSelection()} disabled={mutationBusy || loading}>Сохранить список</button>}<button type="button" class={data?.connected ? "secondary" : undefined} onClick={() => void issue()} disabled={mutationBusy || loading}>{data?.connected ? "Заменить ключ" : "Получить ключ"}</button>{data?.connected && <button type="button" class="secondary" onClick={() => void revoke()} disabled={mutationBusy}>Отключить</button>}</div>
         </div>
       </div>
-      <div class="yandex-actions-row"><button type="button" class="secondary" onClick={() => void load()} disabled={loading}>Обновить показания</button></div>
+      <div class="yandex-actions-row"><button type="button" class="secondary" onClick={refreshOverview} disabled={loading || mutationBusy}>Обновить показания</button></div>
     </section>
   );
 }

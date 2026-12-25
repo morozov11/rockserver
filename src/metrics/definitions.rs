@@ -216,3 +216,50 @@ pub const LISTENING_RECORD_ERRORS: MetricDef = MetricDef {
     help: "Listening-history events that failed validation or persistence",
     kind: MetricKind::Counter,
 };
+
+/// Track recordings started on the owner's active Home Assistant bridge.
+///
+/// Labels: `storage_mode` (`passthrough`|`ogg_transcode`).
+pub const RECORDING_STARTED: MetricDef = MetricDef {
+    name: "recording_started_total",
+    help: "Track recordings started on an active Home Assistant bridge by storage mode",
+    kind: MetricKind::Counter,
+};
+
+/// Track recordings finalized (committed and persisted as metadata) by storage mode.
+///
+/// Labels: `storage_mode` (`passthrough`|`ogg_transcode`).
+pub const RECORDING_FINALIZED: MetricDef = MetricDef {
+    name: "recording_finalized_total",
+    help: "Track recordings committed to Home Assistant and persisted as metadata",
+    kind: MetricKind::Counter,
+};
+
+/// Track recordings or session-level recording skips discarded, by bounded reason.
+///
+/// Labels: `reason` (bounded discard or transport reason token, never raw titles/paths).
+pub const RECORDING_DISCARDED: MetricDef = MetricDef {
+    name: "recording_discarded_total",
+    help: "Track recordings or skips discarded by bounded reason",
+    kind: MetricKind::Counter,
+};
+
+/// Audio bytes accepted for forwarding to Home Assistant track recordings.
+///
+/// Labels: `storage_mode` (`passthrough`|`ogg_transcode`).
+pub const RECORDING_BYTES: MetricDef = MetricDef {
+    name: "recording_bytes_total",
+    help: "Audio bytes forwarded to Home Assistant bridge track recordings",
+    kind: MetricKind::Counter,
+};
+
+/// Track-recording orchestration, bridge transport, and metadata persistence failures.
+///
+/// Labels: `stage` (`start`|`chunk`|`finish`|`ready`|`commit`|`store`|`settings`),
+/// `reason` (bounded failure reason token), and `remote_code` (bounded bridge error code
+/// token, or `none` when not applicable).
+pub const RECORDING_ERRORS: MetricDef = MetricDef {
+    name: "recording_errors_total",
+    help: "Track-recording orchestration, bridge transport, and persistence failures",
+    kind: MetricKind::Counter,
+};

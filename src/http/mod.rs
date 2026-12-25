@@ -3,8 +3,10 @@
 mod endpoints;
 
 pub use endpoints::{
-    ClientRateLimits, DEFAULT_VOICE_COMMAND_TIMEOUT, HealthResponse, HealthStatus, PublicLimit,
-    RouterBuilder, TEST_API_BEARER_TOKEN, TRUSTED_PROXY_TOKEN_ENV, authenticate_control_ingress,
+    BridgeRecording, ClientRateLimits, DEFAULT_VOICE_COMMAND_TIMEOUT, HealthResponse, HealthStatus,
+    PublicLimit, RecordingBridgeError, RecordingBridgeHub, RecordingBridgeTimeouts,
+    RecordingCapabilities, RecordingReady, RecordingStartSpec, RouterBuilder,
+    TEST_API_BEARER_TOKEN, TRUSTED_PROXY_TOKEN_ENV, authenticate_control_ingress,
     recover_station_icon_imports, router, router_with_all_services,
     router_with_device_voice_personal_services, router_with_device_voice_services,
     router_with_personal_data_and_native_session_resolver, router_with_repository,

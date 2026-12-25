@@ -36,6 +36,9 @@ mod personal_data;
 #[path = "postgres_integration/listening.rs"]
 mod listening;
 
+#[path = "postgres_integration/recording.rs"]
+mod recording;
+
 #[path = "postgres_integration/search_prefilter.rs"]
 mod search_prefilter;
 

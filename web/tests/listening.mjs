@@ -324,7 +324,7 @@ test("listening hook, component, cabinet navigation, and adaptive styles are wir
   assert.match(css, /\.listening-station-btn/);
   assert.match(css, /overflow-wrap: anywhere/);
   assert.match(css, /min-width: 0/);
-  assert.match(css, /grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+  assert.match(css, /grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
   assert.match(css, /@media \(max-width: 900px\)/);
   assert.match(css, /@media \(max-width: 760px\)/);
   assert.match(css, /@media \(max-width: 390px\)/);

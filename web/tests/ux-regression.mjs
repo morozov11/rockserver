@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";import test from "node:test";import { readFile } from "node:fs/promises";const componentFiles = [  "../src/app.tsx",  "../src/components/AccountCentre.tsx",  "../src/components/PairingView.tsx",  "../src/components/Header.tsx",  "../src/components/SidebarNav.tsx",  "../src/components/StationsView.tsx",  "../src/components/HardwareHud.tsx",  "../src/components/YandexHomeCard.tsx",  "../src/components/PlayerDeck.tsx"];const app = (await Promise.all(componentFiles.map(f => readFile(new URL(f, import.meta.url), "utf8")))).join("\n");const api = await readFile(new URL("../src/api.ts", import.meta.url), "utf8");const css = await readFile(new URL("../src/style.css", import.meta.url), "utf8");test("secure pairing reads a fragment secret once, immediately removes it, and keeps bounded legacy query support", () => {  assert.match(app, /new URLSearchParams\(location\.search\)/);  assert.match(app, /new URLSearchParams\(location\.hash\.slice\(1\)\)/);  assert.match(app, /const fragmentSecret = fragment\.get\("secret"\) \?\? ""/);  assert.match(app, /LEGACY_QUERY_SECRET_ROLLOUT_END/);  assert.match(app, /Date\.now\(\) <= LEGACY_QUERY_SECRET_ROLLOUT_END \? legacySecret : ""/);  assert.match(app, /params\.delete\("secret"\);[\s\S]*history\.replaceState/);  assert.match(app, /const handoff = useRef\(\{[\s\S]*approvalSecret/);  assert.match(app, /approvalSecret: inMemoryApprovalSecret/);  assert.doesNotMatch(app, /console\.(log|debug|info|warn|error)\(/);});test("secure pairing keeps only its current URL context and cannot approve from a terminal state", () => {  assert.match(app, /const isPairing = Boolean\(code && approvalSecret\)/);  assert.match(app, /isPairing && !showCabinet\) void lookup\(\)/);  assert.match(app, /disabled=\{pairingState !== "authenticated"\}/);  assert.match(app, /setPairingState\("approved"\)/);  assert.match(app, /setPairingState\("terminal"\)/);});test("a live browser session can approve pairing without a second passkey", () => {  assert.match(app, /current === "approved" \|\| current === "approving" \|\| current === "terminal" \|\| current === "unavailable" \? current : "authenticated"/);  assert.match(app, /pairingState === "authenticated" \|\| pairingState === "approving"/);  assert.match(app, /Сессия завершена. Войдите с passkey/);  assert.doesNotMatch(app, /Для подключения устройства требуется свежая проверка passkey/);});test("registration remains distinct from browser authentication", () => {  assert.match(app, /const \[registrationName, setRegistrationName\]/);  assert.match(app, /const \[authenticatedAccountName, setAuthenticatedAccountName\]/);  assert.match(app, /onInput=\{event => setRegistrationName\(event\.currentTarget\.value\)\}/);  assert.match(app, /Создать Rock-аккаунт/);  assert.doesNotMatch(app, /onInput=\{event => setAuthenticatedAccountName/);});test("cabinet has exclusive loading, anonymous, authenticated, expired, and unavailable states", () => {  assert.match(app, /type AccountState = "loading" \| "anonymous" \| "authenticated" \| "expired" \| "unavailable"/);  assert.match(app, /accountState === "loading"/);  assert.match(app, /accountState === "unavailable"/);  assert.match(app, /accountState === "expired"/);  assert.match(app, /accountState === "anonymous"/);  assert.match(app, /Сессия браузера завершена/);  assert.match(app, /Сервис временно недоступен/);});test("account loading fetches a fresh browser session and exact current device projection", () => {  assert.match(api, /browserSession\(\).*\/v1\/auth\/browser-session/);  assert.match(api, /browserAccount\(\).*\/v1\/browser\/account/);  assert.match(app, /const nextAccount = await api\.browserAccount\(\)/);  assert.match(app, /setAccount\(undefined\); setCsrf\(""/);  assert.match(app, /setAccountState\("expired"\)/);});test("device actions are confirmed, independently busy, and refresh account data", () => {  assert.match(api, /renameDevice\(.*\/v1\/browser\/devices/);  assert.match(api, /revokeDevice\(.*\/v1\/browser\/devices/);  assert.match(app, /const \[deviceBusy, setDeviceBusy\]/);  assert.match(app, /const \[logoutBusy, setLogoutBusy\]/);  assert.match(app, /await api\.renameDevice[\s\S]*await refreshAccount\(\)/);  assert.match(app, /await api\.revokeDevice[\s\S]*await refreshAccount\(\)/);  assert.match(app, /Это не завершит вход в текущем браузере/);});test("cabinet explains browser safety and distinguishes empty and full device limits", () => {  assert.doesNotMatch(app, /✓ Выполнен вход в браузере/);  assert.match(app, /Браузер подтверждает устройство, но не является RockMobile или RockCast/);  assert.match(app, /Подключённые устройства/);  assert.match(app, /aria-label="Список подключённых устройств"/);  assert.doesNotMatch(app, /из \{account\.device_limit\} устройств/);  assert.match(app, /Подключённых устройств пока нет/);  assert.match(app, /Лимит устройств достигнут/);  assert.match(app, /Passkey подтверждает вход в этот браузер/);  assert.match(app, /не удаляет passkey из браузера или Google Password Manager/);});test("device presentation renders one product prefix and no secret or identifier DOM fields", () => {  assert.match(app, /deviceName\(device\)/);  assert.doesNotMatch(app, /\{preview\.request_id\}/);  assert.doesNotMatch(app, /access_token|refresh_token|desktop_token|approval_secret/);});test("pairing success offers cabinet handoff with an in-memory one-time connected marker", () => {  assert.match(app, /const \[justConnected, setJustConnected\]/);  assert.match(app, /setShowCabinet\(true\)/);  assert.match(app, /Только что подключено/);  assert.match(app, /Вернуться в RockMobile/);  assert.match(app, /Вернитесь в RockCast или закройте браузер/);});test("accessible controls have semantic status and visible focus styles across mobile layouts", () => {  assert.match(app, /role="alert"/);  assert.match(app, /role="status"/);  assert.match(app, /aria-label=\{.*Проверочная фраза/);  assert.match(css, /:focus-visible/);  assert.match(css, /@media \(max-width: 480px\)/);  assert.match(css, /button, \.button \{ width: 100%/);});test("player deck embeds html5 audio node, volume controls, and real-time sse now-playing synchronization", () => {  assert.match(app, /audio\s+ref=\{audioRef\}/);  assert.match(app, /\/api\/v1\/stations\/\$\{encodeURIComponent\(currentStation\.id\)\}\/stream/);  assert.match(app, /\/api\/v1\/stations\/\$\{encodeURIComponent\(currentStation\.id\)\}\/events/);  assert.match(app, /api[\s\S]*\.stationNowPlaying\(currentStation\.id\)/);  assert.match(app, /new EventSource\(eventsUrl\)/);  assert.match(app, /master-play-btn/);  assert.match(app, /volume-slider/);  assert.match(app, /localStorage\.getItem\("rockserver_player_volume"\)/);});test("stations view provides tuner selector, bitrate badges, and live vu-equalizer animation", () => {  assert.match(app, /tuner-selector-tag[\s\S]*Прямой эфир/);  assert.doesNotMatch(app, /TUNER SELECTOR/);  assert.match(app, /vu-equalizer/);  assert.match(app, /vu-bar/);  assert.match(app, /bitrate-badge/);  assert.match(app, /station\.favicon_url/);});test("cabinet keeps one search, five sections, catalog filters, and persistent player", () => {  assert.match(app, /Поиск станции, жанра или потока/);  assert.equal((app.match(/type="search"/g) ?? []).length, 1);  for (const label of ["Эфир", "Избранное", "История", "Песни", "Устройства"]) assert.match(app, new RegExp(`<span class="nav-label">${label}</span>`));  assert.match(app, /#\{tag\}/);  assert.doesNotMatch(app, /Cloud Sync \(LWW\)|RELAY ONLINE/);  assert.match(app, /<\/main>[\s\S]*<PlayerDeck/);  assert.match(css, /\.sidebar-nav \{[\s\S]*position: fixed; bottom: 0/);});test("css styling implements cyber-tuner palette, vu-bounce keyframes, and fixed bottom audio deck", () => {  assert.match(css, /@keyframes vuBounce/);  assert.match(css, /\.player-deck-bar/);  assert.match(css, /backdrop-filter:\s*blur\(16px\)/);  assert.match(css, /@media \(max-width: 1200px\)/);  assert.match(css, /@media \(max-width: 768px\)/);});test("dim text keeps WCAG AA contrast on deck, space, and lightened chip backgrounds", () => {  assert.match(css, /--text-dim: #7a92a5;/);  assert.doesNotMatch(css, /--text-dim: #546676;/);});
+import assert from "node:assert/strict";import test from "node:test";import { readFile } from "node:fs/promises";const componentFiles = [  "../src/app.tsx",  "../src/components/AccountCentre.tsx",  "../src/components/PairingView.tsx",  "../src/components/Header.tsx",  "../src/components/SidebarNav.tsx",  "../src/components/StationsView.tsx",  "../src/components/HardwareHud.tsx",  "../src/components/YandexHomeCard.tsx",  "../src/components/PlayerDeck.tsx"];const app = (await Promise.all(componentFiles.map(f => readFile(new URL(f, import.meta.url), "utf8")))).join("\n");const api = await readFile(new URL("../src/api.ts", import.meta.url), "utf8");const css = await readFile(new URL("../src/style.css", import.meta.url), "utf8");test("secure pairing reads a fragment secret once, immediately removes it, and keeps bounded legacy query support", () => {  assert.match(app, /new URLSearchParams\(location\.search\)/);  assert.match(app, /new URLSearchParams\(location\.hash\.slice\(1\)\)/);  assert.match(app, /const fragmentSecret = fragment\.get\("secret"\) \?\? ""/);  assert.match(app, /LEGACY_QUERY_SECRET_ROLLOUT_END/);  assert.match(app, /Date\.now\(\) <= LEGACY_QUERY_SECRET_ROLLOUT_END \? legacySecret : ""/);  assert.match(app, /params\.delete\("secret"\);[\s\S]*history\.replaceState/);  assert.match(app, /const handoff = useRef\(\{[\s\S]*approvalSecret/);  assert.match(app, /approvalSecret: inMemoryApprovalSecret/);  assert.doesNotMatch(app, /console\.(log|debug|info|warn|error)\(/);});test("secure pairing keeps only its current URL context and cannot approve from a terminal state", () => {  assert.match(app, /const isPairing = Boolean\(code && approvalSecret\)/);  assert.match(app, /isPairing && !showCabinet\) void lookup\(\)/);  assert.match(app, /disabled=\{pairingState !== "authenticated"\}/);  assert.match(app, /setPairingState\("approved"\)/);  assert.match(app, /setPairingState\("terminal"\)/);});test("a live browser session can approve pairing without a second passkey", () => {  assert.match(app, /current === "approved" \|\| current === "approving" \|\| current === "terminal" \|\| current === "unavailable" \? current : "authenticated"/);  assert.match(app, /pairingState === "authenticated" \|\| pairingState === "approving"/);  assert.match(app, /Сессия завершена. Войдите с passkey/);  assert.doesNotMatch(app, /Для подключения устройства требуется свежая проверка passkey/);});test("registration remains distinct from browser authentication", () => {  assert.match(app, /const \[registrationName, setRegistrationName\]/);  assert.match(app, /const \[authenticatedAccountName, setAuthenticatedAccountName\]/);  assert.match(app, /onInput=\{event => setRegistrationName\(event\.currentTarget\.value\)\}/);  assert.match(app, /Создать Rock-аккаунт/);  assert.doesNotMatch(app, /onInput=\{event => setAuthenticatedAccountName/);});test("cabinet has exclusive loading, anonymous, authenticated, expired, and unavailable states", () => {  assert.match(app, /type AccountState = "loading" \| "anonymous" \| "authenticated" \| "expired" \| "unavailable"/);  assert.match(app, /accountState === "loading"/);  assert.match(app, /accountState === "unavailable"/);  assert.match(app, /accountState === "expired"/);  assert.match(app, /accountState === "anonymous"/);  assert.match(app, /Сессия браузера завершена/);  assert.match(app, /Сервис временно недоступен/);});test("account loading fetches a fresh browser session and exact current device projection", () => {  assert.match(api, /browserSession\(\).*\/v1\/auth\/browser-session/);  assert.match(api, /browserAccount\(\).*\/v1\/browser\/account/);  assert.match(app, /const nextAccount = await api\.browserAccount\(\)/);  assert.match(app, /setAccount\(undefined\); setCsrf\(""/);  assert.match(app, /setAccountState\("expired"\)/);});test("device actions are confirmed, independently busy, and refresh account data", () => {  assert.match(api, /renameDevice\(.*\/v1\/browser\/devices/);  assert.match(api, /revokeDevice\(.*\/v1\/browser\/devices/);  assert.match(app, /const \[deviceBusy, setDeviceBusy\]/);  assert.match(app, /const \[logoutBusy, setLogoutBusy\]/);  assert.match(app, /await api\.renameDevice[\s\S]*await refreshAccount\(\)/);  assert.match(app, /await api\.revokeDevice[\s\S]*await refreshAccount\(\)/);  assert.match(app, /Это не завершит вход в текущем браузере/);});test("cabinet explains browser safety and distinguishes empty and full device limits", () => {  assert.doesNotMatch(app, /✓ Выполнен вход в браузере/);  assert.match(app, /Браузер подтверждает устройство, но не является RockMobile или RockCast/);  assert.match(app, /Подключённые устройства/);  assert.match(app, /aria-label="Список подключённых устройств"/);  assert.doesNotMatch(app, /из \{account\.device_limit\} устройств/);  assert.match(app, /Подключённых устройств пока нет/);  assert.match(app, /Лимит устройств достигнут/);  assert.match(app, /Passkey подтверждает вход в этот браузер/);  assert.match(app, /не удаляет passkey из браузера или Google Password Manager/);});test("device presentation renders one product prefix and no secret or identifier DOM fields", () => {  assert.match(app, /deviceName\(device\)/);  assert.doesNotMatch(app, /\{preview\.request_id\}/);  assert.doesNotMatch(app, /access_token|refresh_token|desktop_token|approval_secret/);});test("pairing success offers cabinet handoff with an in-memory one-time connected marker", () => {  assert.match(app, /const \[justConnected, setJustConnected\]/);  assert.match(app, /setShowCabinet\(true\)/);  assert.match(app, /Только что подключено/);  assert.match(app, /Вернуться в RockMobile/);  assert.match(app, /Вернитесь в RockCast или закройте браузер/);});test("accessible controls have semantic status and visible focus styles across mobile layouts", () => {  assert.match(app, /role="alert"/);  assert.match(app, /role="status"/);  assert.match(app, /aria-label=\{.*Проверочная фраза/);  assert.match(css, /:focus-visible/);  assert.match(css, /@media \(max-width: 480px\)/);  assert.match(css, /button, \.button \{ width: 100%/);});test("player deck embeds html5 audio node, volume controls, and real-time sse now-playing synchronization", () => {  assert.match(app, /audio\s+ref=\{audioRef\}/);  assert.match(app, /\/api\/v1\/stations\/\$\{encodeURIComponent\(currentStation\.id\)\}\/stream/);  assert.match(app, /\/api\/v1\/stations\/\$\{encodeURIComponent\(currentStation\.id\)\}\/events/);  assert.match(app, /api[\s\S]*\.stationNowPlaying\(currentStation\.id\)/);  assert.match(app, /new EventSource\(eventsUrl\)/);  assert.match(app, /master-play-btn/);  assert.match(app, /volume-slider/);  assert.match(app, /localStorage\.getItem\("rockserver_player_volume"\)/);});test("stations view provides tuner selector, bitrate badges, and live vu-equalizer animation", () => {  assert.match(app, /tuner-selector-tag[\s\S]*Прямой эфир/);  assert.doesNotMatch(app, /TUNER SELECTOR/);  assert.match(app, /vu-equalizer/);  assert.match(app, /vu-bar/);  assert.match(app, /bitrate-badge/);  assert.match(app, /station\.favicon_url/);});test("cabinet keeps one search, six sections, catalog filters, and persistent player", () => {  assert.match(app, /Поиск станции, жанра или потока/);  assert.equal((app.match(/type="search"/g) ?? []).length, 1);  for (const label of ["Эфир", "Избранное", "История", "Песни", "Записи", "Устройства"]) assert.match(app, new RegExp(`<span class="nav-label">${label}</span>`));  assert.match(app, /#\{tag\}/);  assert.doesNotMatch(app, /Cloud Sync \(LWW\)|RELAY ONLINE/);  assert.match(app, /<\/main>[\s\S]*<PlayerDeck/);  assert.match(css, /\.sidebar-nav \{[\s\S]*position: fixed; bottom: 0/);});test("css styling implements cyber-tuner palette, vu-bounce keyframes, and fixed bottom audio deck", () => {  assert.match(css, /@keyframes vuBounce/);  assert.match(css, /\.player-deck-bar/);  assert.match(css, /backdrop-filter:\s*blur\(16px\)/);  assert.match(css, /@media \(max-width: 1200px\)/);  assert.match(css, /@media \(max-width: 768px\)/);});test("dim text keeps WCAG AA contrast on deck, space, and lightened chip backgrounds", () => {  assert.match(css, /--text-dim: #7a92a5;/);  assert.doesNotMatch(css, /--text-dim: #546676;/);});
 
 test("stage 3 uses real metadata, aligned favorites, explicit actions, and retryable search", async () => {
   const view = await readFile(new URL("../src/components/StationsView.tsx", import.meta.url), "utf8");
@@ -90,6 +90,7 @@ test("stage 6 renders honest device cards, QR empty state, and integration panel
   const hud = await readFile(new URL("../src/components/HardwareHud.tsx", import.meta.url), "utf8");
   const yandex = await readFile(new URL("../src/components/YandexHomeCard.tsx", import.meta.url), "utf8");
   const centre = await readFile(new URL("../src/components/AccountCentre.tsx", import.meta.url), "utf8");
+  const devices = await readFile(new URL("../src/components/DevicesView.tsx", import.meta.url), "utf8");
   const appSource = await readFile(new URL("../src/app.tsx", import.meta.url), "utf8");
   const harness = await readFile(new URL("./browser-harness.mjs", import.meta.url), "utf8");
   // Device cards: real product type, session-derived status, guarded dates, disabled-while-busy.
@@ -134,11 +135,12 @@ test("stage 6 renders honest device cards, QR empty state, and integration panel
   assert.match(appSource, /initialTab=\{justConnected \? "devices" : "stations"\}/);
   assert.match(centre, /initialTab = "stations"/);
   assert.match(centre, /useState<NavTab>\(initialTab\)/);
-  assert.match(centre, /deck-panel devices-banner/);
-  assert.match(centre, /Аккаунт и подключения/);
-  assert.match(centre, /devices-title">Устройства</);
-  assert.match(centre, /RockCast, RockMobile, Яндекс Дом и Home Assistant/);
-  assert.match(centre, /<HomeAssistantCard csrf=\{csrf\}\s*\/>/);
+  assert.match(centre, /<DevicesView/);
+  assert.match(devices, /deck-panel devices-banner/);
+  assert.match(devices, /Аккаунт и подключения/);
+  assert.match(devices, /devices-title">Устройства</);
+  assert.match(devices, /RockCast, RockMobile, Яндекс Дом и Home Assistant/);
+  assert.match(devices, /<HomeAssistantCard csrf=\{csrf\}\s*\/>/);
   // Account gate screens keep the four states and their texts in cabinet styling.
   assert.match(centre, /Загружаем аккаунт…/);
   assert.match(centre, /Сервис временно недоступен/);
@@ -281,4 +283,91 @@ test("stage 9 voice search is an explicit mic button beside the single search wi
     assert.match(harness, new RegExp(flag));
   assert.match(harness, /speech_not_recognized/);
   assert.match(harness, /audio before ready/);
+});
+
+test("stage 11 adds the recordings tab and Home Assistant recording switch with six-tab mobile navigation", async () => {
+  const sidebar = await readFile(new URL("../src/components/SidebarNav.tsx", import.meta.url), "utf8");
+  const centre = await readFile(new URL("../src/components/AccountCentre.tsx", import.meta.url), "utf8");
+  const devices = await readFile(new URL("../src/components/DevicesView.tsx", import.meta.url), "utf8");
+  const ha = await readFile(new URL("../src/components/HomeAssistantCard.tsx", import.meta.url), "utf8");
+  const recordings = await readFile(new URL("../src/components/RecordingsView.tsx", import.meta.url), "utf8");
+  const haHelpers = await readFile(new URL("../src/homeAssistantRecording.ts", import.meta.url), "utf8");
+  const harness = await readFile(new URL("./browser-harness.mjs", import.meta.url), "utf8");
+  const fixtures = await readFile(new URL("./recordings-harness.mjs", import.meta.url), "utf8");
+  const recordingsCss = await readFile(new URL("../src/recordings.css", import.meta.url), "utf8");
+
+  assert.match(sidebar, /"recordings"/);
+  assert.match(sidebar, /<span class="nav-label">Записи<\/span>/);
+  assert.ok(sidebar.indexOf(">Песни<") < sidebar.indexOf(">Записи<"));
+  assert.ok(sidebar.indexOf(">Записи<") < sidebar.indexOf(">Устройства<"));
+  assert.match(centre, /activeTab === "recordings" \?[\s\S]*?<RecordingsView \/>/);
+  assert.match(centre, /activeTab === "songs" \?[\s\S]*?<ListeningSongsView \/>/);
+  assert.match(centre, /<Header/);
+  assert.match(centre, /<SidebarNav/);
+  assert.match(centre, /<PlayerDeck/);
+  assert.match(centre, /<DevicesView/);
+  assert.match(devices, /<HomeAssistantCard csrf=\{csrf\}\s*\/>/);
+
+  assert.match(ha, /role="switch"/);
+  assert.match(ha, /aria-checked=\{data\.recording\.enabled\}/);
+  assert.match(ha, /aria-label="Сохранять треки"/);
+  assert.match(ha, /aria-disabled=\{toggleBlocked\}/);
+  assert.match(ha, /aria-busy=\{state\.recordingBusy\}/);
+  assert.match(ha, /role="group" aria-label="Сохранение треков"/);
+  assert.match(ha, /api\.setHomeAssistantRecording\(next, csrf\)/);
+  assert.match(ha, /canToggleRecording\(stateRef\.current\)/);
+  assert.match(ha, /startHomeAssistantMutation\(stateRef\.current, kind\)/);
+  assert.match(ha, /finishHomeAssistantMutation\(current, kind\)/);
+  assert.match(ha, /ifMounted\(\(\) => setMessage/);
+  assert.match(ha, /HA Media Browser/);
+  assert.match(ha, /по умолчанию/);
+  assert.match(ha, /\/media\/rockserver/);
+  assert.match(ha, /ffmpeg/);
+  assert.match(ha, /recordingReasonHint\(data\.recording\)/);
+  assert.match(haHelpers, /case "store_unavailable"/);
+  assert.match(haHelpers, /case "integration_not_connected"/);
+  assert.match(haHelpers, /case "disabled"/);
+  assert.match(haHelpers, /case "bridge_offline"/);
+  assert.match(haHelpers, /case "capability_missing"/);
+  assert.match(haHelpers, /case null/);
+  assert.match(haHelpers, /startHomeAssistantMutation/);
+  assert.match(haHelpers, /finishOverviewLoad/);
+  assert.match(haHelpers, /recordingPutSucceeded/);
+
+  assert.match(recordings, />Записи</);
+  assert.match(recordings, /HA Media Browser/);
+  assert.match(recordings, /\/media\/rockserver/);
+  assert.match(recordings, /по умолчанию/);
+  assert.match(recordings, /useRecordingPages/);
+  assert.match(recordings, /ListFooter paging=\{paging\} loadingLabel="Загрузка записей…"/);
+  assert.match(recordings, /role="status"/);
+  assert.match(recordings, /role="alert"/);
+  assert.doesNotMatch(recordings, /<audio|new Audio|\.play\(\)|"passthrough"/);
+
+  assert.match(css, /@import "\.\/recordings\.css";/);
+  assert.match(recordingsCss, /\.recordings-view/);
+  assert.match(recordingsCss, /\.recording-row/);
+  assert.match(recordingsCss, /\.recording-format-badge/);
+  assert.match(recordingsCss, /\.deck-panel\.recordings-error-panel/);
+  assert.match(recordingsCss, /\.ha-recording-switch/);
+  assert.match(recordingsCss, /\.ha-recording-switch\[aria-disabled="true"\]/);
+  assert.doesNotMatch(recordingsCss, /\.ha-recording-switch:focus-visible/);
+  assert.doesNotMatch(recordingsCss, /\.recording-format-badge\.passthrough/);
+  assert.match(css, /button:focus-visible/);
+  assert.equal((css.match(/grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/g) ?? []).length >= 2, true);
+  assert.match(recordingsCss, /@media \(max-width: 900px\)[\s\S]*\.recording-row/);
+  assert.match(recordingsCss, /@media \(max-width: 760px\)[\s\S]*\.recordings-banner/);
+  assert.match(recordingsCss, /@media \(max-width: 390px\)[\s\S]*\.recording-row/);
+
+  assert.match(harness, /--stage11/);
+  assert.match(harness, /--stage11-empty/);
+  assert.match(harness, /--stage11-page-fail/);
+  assert.match(harness, /--stage11-recording-fail/);
+  assert.match(harness, /--stage11-recording-offline/);
+  assert.match(harness, /--stage11-store-unavailable/);
+  assert.match(harness, /createRecordingFixtures/);
+  assert.match(fixtures, /\/api\/v1\/browser\/recordings/);
+  assert.match(fixtures, /\/api\/v1\/browser\/home-assistant\/recording/);
+  assert.match(fixtures, /\[stage11\] recording setting/);
+  assert.match(fixtures, /\[stage11\] recordings/);
 });

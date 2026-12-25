@@ -135,6 +135,133 @@ consent/opt-out, export, search history/personalization, and admin pages are
 not part of this increment. The web cabinet adds a separate «Песни» section with «Все мои»
 and «По станциям» paged lists using the same owner-scoped API and existing `ListFooter`.
 
+Track-recording increment adds `GET /api/v1/browser/recordings`
+(owner-scoped finalized metadata paginated with strict `limit`/`offset`/optional `station_id`
+validation including strict percent-decoding/UTF-8 rejection, nullable current catalog station
+names, `no-store` with `X-Request-Id`, and fallible timestamp formatting), extends
+`GET /api/v1/browser/home-assistant` with a `recording` block (`enabled`, `bridge_online`,
+`capabilities`, `ready`, `reason`) derived from one post-read registry snapshot, and adds
+`PUT /api/v1/browser/home-assistant/recording` (trusted origin/proxy plus browser cookie and
+CSRF; exact `application/json` media type, strict `{"enabled":bool}` body, persists the setting,
+pushes `recording.settings` to an online v2 bridge, otherwise applies on the next welcome; a v2
+hello re-reads after registration and pushes a differing successful value only to that exact
+connection identity (second-read error/timeout keeps the welcome value and pushes nothing;
+replaced connections never write into the new one; order relative to concurrent recording
+frames is not strictly fixed); missing integration answers `404 integration_not_found`). The
+list handler lives in `src/http/browser_recording.rs`, shared
+strict query/error helpers live in `src/http/browser_query.rs` (also used by
+`browser_listening.rs`), and the overview block and setting update live in
+`src/http/ha_bridge/{read,manage}.rs`. `BrowserSessionResolver` also resolves mutation sessions
+over the same account-store cookie/CSRF lookup so deterministic tests can inject a fake without
+changing production CSRF checks.
+
+## Owner-only track recording
+
+Track recording is an explicit owner opt-in (`home_assistant_integrations.record_tracks`,
+default `false`) implemented in the working tree and verified locally/on `alex-center`; it has not
+been committed, deployed, or synced to the live Home Assistant component. Only authenticated owner
+relay sessions are tapped, only when the owner's setting is enabled and an online v2 bridge exists.
+No foreign listeners, unauthenticated relays, or offline/direct playback are recorded. RockServer
+never stores audio: PostgreSQL holds only the setting and finalized metadata rows in
+`track_recordings` (migration `0033_add_track_recordings.sql`), while bounded in-memory buffers hold
+the active composition and its `relative_path`/size/SHA-256/format facts. Recording metadata is
+owner-scoped; the station ID is intentionally not a foreign key, account deletion cascades rows,
+and raw titles reject control characters. Missing, revoked, or soft-deleted integrations cannot
+read or change the setting or insert rows; re-provisioning (including the browser «Replace key»
+action and CLI `ha_bridge_admin provision`) resets `record_tracks` to `false` through the shared
+store path, while CLI `ha_bridge_admin rotate` changes only the credential and keeps the setting.
+
+The relay pump feeds an owner-only tap with clean ICY-stripped audio chunks and title-boundary
+events through a bounded 128-event non-blocking queue. The producer path never awaits, parses
+audio, or touches disk; queue overflow poisons the tap for that session while listener audio and
+listening history continue. A per-session worker checks the setting and online bridge/capabilities
+before creating a `TrackRecorder` and polls for setting/capability changes about every 2 seconds.
+The first observed title is only a baseline; a recorded composition starts at the next title
+transition, repeats of the same raw title do not split it, and every `recording.start` is gated by
+`start_recording_verified` (live epoch + enabled setting under a bounded timeout). MP3 and
+AAC-ADTS streams are cut on codec frame boundaries and sent as passthrough frames (`.mp3`/`.aac`,
+source bitrate, no transcoding; accepted start artifacts from bit reservoir/first AAC frame).
+OGG Vorbis and Opus streams are parsed and repacked server-side without decoding into a valid
+standalone Ogg track (fresh header pages from a bounded ≤64 KiB session-start cache, sequential
+pages, CRC, EOS, relative granule; O3) and sent to the bridge, which transcodes them with its own
+fixed-argument `ffmpeg` to MP3 192 kbps CBR 44.1 kHz stereo (`.mp3`). HLS/m3u8, unknown, broken, or
+non-constant-codec streams are skipped; OGG/Opus without the bridge `ogg_transcode` capability, or
+without cached session-start headers, is skipped (`transcoder_unavailable`/`ogg_headers_missing`).
+Compositions shorter than 20 seconds, stale titles, session end/interruption, upstream errors,
+buffer overflow, bad ready reports, timeouts, or bridge errors discard the track and leave no
+metadata row. A track is finalized only after a validated `recording.ready` and confirmed
+`recording.committed`; the PostgreSQL insert is bounded by the settings-read timeout, so a timeout
+records an error metric without guaranteeing that an idempotent insert is absent. Opus TOC packets
+with code 2/3 are explicitly discarded; real HE-AAC and live `.aac` playback remain unverified.
+
+The Home Assistant bridge protocol v2 in `src/http/ha_bridge/` preserves legacy v1 hello, sensors,
+weather, snapshots, and heartbeat behavior (v1 connections are not registered for recording and
+reject any `recording_capabilities` field). V2 `integration.hello` carries
+`recording_capabilities` (`passthrough`; `ogg_transcode` only when the bridge probe succeeded);
+v2 `integration.welcome` adds `capabilities: ["recordings"]` and `recording_enabled`; optional v2
+heartbeat capability updates apply to future starts. Server-to-bridge text frames are
+`recording.settings`, `recording.start`, `recording.finish`, `recording.commit`, and
+`recording.discard`; binary chunks are `[version=1][recording_id 16][seq u32 BE]` plus a
+non-empty payload of at most 16 KiB. Bridge-to-server frames are `recording.ready`,
+`recording.committed`, and `recording.error` (stored as sticky `remote_error` for later operations).
+The process-local `RecordingBridgeHub` keeps one active v2 connection per owner keyed by
+integration/epoch identity; replacement, browser provision/selection changes/revocation, or a
+stale epoch close the older connection with 1008 `stale_session` and prioritize the close over
+queued outbound frames. Out-of-process CLI rotate/revoke is detected on the next heartbeat/ingest
+(up to about 30 seconds), which the verified-start check prevents from starting a track. Bounds are
+128 outbound frames per connection, 8 pending recordings per bridge, ready/commit waits of 10
+seconds, a 2-second settings read, a 10-second outbound write, source duration 20 seconds–24 hours,
+byte sizes 1 byte–1 GiB, and bounded `[a-z0-9_-]{1,64}` codes/reasons. Malformed JSON/unknown fields
+close with 1007, semantic/protocol violations with 1008, binary frames from the bridge with 1003,
+oversized text frames with 1009, and the existing text-frame rate limit still applies to bridge
+text ingress.
+
+The owner browser API exposes `GET /api/v1/browser/recordings` (owner-scoped finalized metadata
+with strict `limit` 1..50, `offset` 0..10000, optional `station_id`, nullable current catalog
+station names, `no-store`, `X-Request-Id`, and no digests or internal IDs) and extends
+`GET /api/v1/browser/home-assistant` with a `recording` block (`enabled`, `bridge_online`,
+`capabilities`, `ready`, `reason`) computed from one atomic post-read hub snapshot. `PUT
+/api/v1/browser/home-assistant/recording` uses the existing trusted-proxy/cookie/CSRF boundary,
+requires exact `application/json` and strict `{"enabled": bool}` (16 KiB cap; 400/401/403/404/413/
+503 contract codes), persists the setting, and pushes `recording.settings` to an online bridge; a v2
+welcome re-reads the setting after registration and pushes a differing successful value only to
+that exact connection identity, keeping delivery order relative to concurrent recording frames
+unspecified. The web cabinet adds a «Сохранять треки» switch (with enabled/online/capability/ready
+hints and honest HA Media Browser scope text) to the Home Assistant card and a sixth «Записи» tab
+with owner-scoped paging, loading/empty/error/retry states, `Artist — Title` fallbacks, date,
+duration, size, and `MP3`/`AAC`/`MP3 (из OGG)`/`MP3 (из Opus)` badges; playback stays in HA Media
+Browser and no preview/download exists in the cabinet. The cabinet has no station-filter control
+(the API and hook accept `station_id`). Five bounded counters expose recording health:
+`recording_started_total{storage_mode}`, `recording_finalized_total{storage_mode}`,
+`recording_discarded_total{reason}`, `recording_bytes_total{storage_mode}`, and
+`recording_errors_total{stage,reason,remote_code}`; labels are bounded enums/codes and logs never
+include raw titles, media paths, audio payloads, hashes, credentials, or ffmpeg stderr.
+
+The Python `rockserver_bridge` custom component (`home_assistant/custom_components/rockserver_bridge`,
+manifest 0.2.0) connects with v2, always advertises `passthrough`, and advertises `ogg_transcode`
+only after a bounded 6-second probe of `ffmpeg_path` (default `ffmpeg`; executable/version,
+`libmp3lame`, Vorbis/Opus decoders, 0.25-second PCM-silence self-test parsed as valid MP3; each
+probe command caps stdout at 128 KiB and kills on overflow; the version never goes on the wire).
+Options `media_root` (default `/media/rockserver`) must be a dedicated absolute path; broad roots
+(`/`, `/media`, `/config`, `/home`, `/root`, `/etc`, `/usr`, `/var`, `/tmp`, and other system roots)
+are rejected with a subfolder guidance message. Existing sensors/weather/forecast/paced sender and
+reconnect/401 behavior are preserved beside a concurrent reader and serialized sender; disk I/O,
+SHA-256, fsync, cleanup, and the probe run in executor threads, and per-track ffmpeg runs as an
+async subprocess with fixed no-shell arguments. Tracks write to `*.part`, validate path safety
+(no traversal, absolute paths, backslashes, colons, controls, or extension mismatch; symlink
+escapes rejected), verify expected size/SHA-256 for passthrough, and publish on commit with
+atomic no-clobber hard-link + unlink (existing final → `target_exists`; no hard-link support →
+explicit `commit_failed`). Discard/errors/timeouts/close kill and reap ffmpeg and remove only that
+track's `.part`; `*.part` cleanup at startup/connect/close stays inside the resolved root and never
+touches completed files. Commit is cancellation-safe: a shielded commit gets a bounded 1-second
+grace and, if still stuck, a tracked background observer rolls back later; a successful
+`recording.committed` send is the point of no return, while rollback before/without that
+confirmation is best-effort because the protocol has no ack. Limits are 8 active tracks, 4
+concurrent transcodes, 1 GiB output/size, 24-hour duration, 50 MiB free-space reserve checked at
+start and every 1 MiB, and 32-chunk bounded queues. Offline Python tests (77 tests) and manual
+temp-directory runs on host ffmpeg 8.0.1 pass; the live HA container (ffmpeg 8.1.2) was only
+probed read-only during the spike, and the live component has not been upgraded or restarted.
+
 Ranking is reciprocal-rank fusion (roadmap E9, implemented 2026-12-11 and accepted as the reference by the owner's decision of 2026-12-11): four candidate branches — tags, full text, name similarity, and the versioned vector table — each keep their own ranked budget of `max((limit + offset) · 20, 200)` best stations after hard filters, stream health, and exclusions, and `score = Σ (k + 1) / (k + rank) / M` with k = 60 over the branches the query executes; a genre-only request normalizes by its single tags branch. The PostgreSQL statement fuses in SQL and Rust recomputes the published score from the same ranks through the shared function, so both repositories publish bit-identical scores in `(0, 1]`. A word and its transliterations count as one text match. The relevance threshold (0.35, uncalibrated) applies before LIMIT/OFFSET; station ID ascending is the final deterministic tie-break. A missing or incompatible embedding disables only the vector branch.
 
 The Radio Browser field selection follows the official [API usage guidance](https://docs.radio-browser.info/#using-the-api), [Station structure](https://docs.radio-browser.info/#station), [advanced search parameters](https://docs.radio-browser.info/#advanced-station-search), and [mirror discovery guidance](https://docs.radio-browser.info/#server-mirrors). RS-006 consumes `stationuuid`, `name`, `url_resolved`, `homepage`, `tags`, `languagecodes`, `countrycode`, `codec`, `bitrate`, and `lastcheckok`. The canonical UUID is the provider identity and resolved URL is the only accepted stream field. The official implementation is maintained in the [Radio Browser API repository](https://gitlab.com/radiobrowser/radiobrowser-api-rust).

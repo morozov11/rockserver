@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { createRecordingFixtures } from "./recordings-harness.mjs";
 
 const port = Number(process.argv[2] ?? 5174);
 const authenticated = process.argv.includes("--authenticated");
@@ -49,7 +50,19 @@ const stage9Late = process.argv.includes("--stage9-late");
 const stage10 = process.argv.includes("--stage10");
 const stage10Empty = process.argv.includes("--stage10-empty");
 const stage10PageFail = process.argv.includes("--stage10-page-fail");
-const stage8 = process.argv.includes("--stage8") || stage9 || stage10;
+// Stage 11 adds the recordings tab and the Home Assistant recording switch:
+// paginated owner-scoped recordings, mutable recording setting, offline/store
+// unavailable states, and a first-failure toggle error fixture. HTTP behavior
+// lives in recordings-harness.mjs to keep this router bounded.
+const stage11 = process.argv.includes("--stage11");
+const stage11Fixtures = stage11 ? createRecordingFixtures({
+  empty: process.argv.includes("--stage11-empty"),
+  pageFail: process.argv.includes("--stage11-page-fail"),
+  recordingFail: process.argv.includes("--stage11-recording-fail"),
+  recordingOffline: process.argv.includes("--stage11-recording-offline"),
+  recordingStoreUnavailable: process.argv.includes("--stage11-store-unavailable"),
+}) : null;
+const stage8 = process.argv.includes("--stage8") || stage9 || stage10 || stage11;
 const stage8PageFail = process.argv.includes("--stage8-page-fail");
 const stage8Slow = process.argv.includes("--stage8-slow");
 let stage8SearchCalls = 0;
@@ -160,6 +173,7 @@ const server = createServer(async (request, response) => {
   const url = request.url ?? "";
   const stationMatch = url.match(/^\/api\/v1\/stations\/([^/]+)\/(stream|events|now-playing)$/);
   const deviceMatch = url.match(/^\/api\/v1\/browser\/devices\/([^/?]+)$/);
+  if (stage11Fixtures && await stage11Fixtures.handle(request, response, url)) return;
   if (stage8 && url === "/api/v1/auth/browser-session") {
     response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     return response.end(JSON.stringify({ account_display_name: "Алексей", csrf_token: "test-csrf" }));

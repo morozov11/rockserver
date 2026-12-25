@@ -14,6 +14,8 @@ mod ha_bridge;
 mod listening;
 #[path = "openapi_contract/personal_sync.rs"]
 mod personal_sync;
+#[path = "openapi_contract/recording.rs"]
+mod recording;
 #[path = "openapi_contract/relay.rs"]
 mod relay;
 #[path = "openapi_contract/surface.rs"]

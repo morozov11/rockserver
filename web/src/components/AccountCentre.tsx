@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { ComponentChildren } from "preact";
 import type { BrowserAccount, BrowserDevice, StationItem } from "../api";
 import { usePersonalSync } from "../usePersonalSync";
 import { useStationPages } from "../useStationPages";
@@ -8,11 +7,12 @@ import { Header } from "./Header";
 import { SidebarNav, type NavTab } from "./SidebarNav";
 import { StationsView } from "./StationsView";
 import { ListeningSongsView } from "./ListeningSongsView";
+import { RecordingsView } from "./RecordingsView";
 import type { ListPaging } from "./ListFooter";
 import { VoiceSearchPanel } from "./VoiceSearchPanel";
-import { HardwareHud, type JustConnected } from "./HardwareHud";
-import { YandexHomeCard } from "./YandexHomeCard";
-import { HomeAssistantCard } from "./HomeAssistantCard";
+import { AccountGate } from "./AccountGate";
+import { DevicesView } from "./DevicesView";
+import type { JustConnected } from "./HardwareHud";
 import { PlayerDeck } from "./PlayerDeck";
 
 const GENRE_PRESETS = ["all", "rock", "electronic", "synthwave", "jazz", "classical", "ambient"];
@@ -53,30 +53,6 @@ export interface AccountCentreProps {
   onRename: (device: BrowserDevice) => Promise<void>;
   onRevoke: (device: BrowserDevice) => Promise<void>;
   onLogout: () => Promise<void>;
-}
-
-/** Gate screen shown while the browser session is loading, missing, expired, or unreachable. */
-function AccountGate({
-  eyebrow,
-  title,
-  children,
-  role,
-}: {
-  eyebrow: string;
-  title: string;
-  children: ComponentChildren;
-  role?: "status" | "alert";
-}) {
-  return (
-    <main class="account-gate">
-      <section class="deck-panel account-gate-panel" role={role}>
-        <p class="eyebrow">{eyebrow}</p>
-        <h1>{title}</h1>
-        {children}
-      </section>
-      <footer className="cabinet-footer">Passkey и данные сессии не сохраняются в браузере.</footer>
-    </main>
-  );
 }
 
 /** Renders the safe browser account and native-device cabinet with modern studio tuner UI. */
@@ -431,30 +407,20 @@ export function AccountCentre({
           />
 
           {activeTab === "devices" ? (
-            <div class="cabinet-center-devices">
-              <div class="deck-panel devices-banner">
-                <div class="tuner-banner-glow" aria-hidden="true" />
-                <p class="eyebrow">Аккаунт и подключения</p>
-                <h1 class="devices-title">Устройства</h1>
-                <p class="tuner-subtitle">RockCast, RockMobile, Яндекс Дом и Home Assistant</p>
-              </div>
-              <HardwareHud
-                account={account}
-                deviceBusy={deviceBusy}
-                justConnected={justConnected}
-                onRename={onRename}
-                onRevoke={onRevoke}
-              />
-              <YandexHomeCard
-                account={account}
-                csrf={csrf}
-                onChanged={onRetry}
-                initialStatus={yandexHomeStatus}
-              />
-              <HomeAssistantCard csrf={csrf} />
-            </div>
+            <DevicesView
+              account={account}
+              deviceBusy={deviceBusy}
+              justConnected={justConnected}
+              csrf={csrf}
+              yandexHomeStatus={yandexHomeStatus}
+              onRename={onRename}
+              onRevoke={onRevoke}
+              onRetry={onRetry}
+            />
           ) : activeTab === "songs" ? (
             <ListeningSongsView />
+          ) : activeTab === "recordings" ? (
+            <RecordingsView />
           ) : (
             <>
               {activeTab === "stations" && (
